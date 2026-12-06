@@ -5,14 +5,15 @@ on:
     types: [labeled, synchronize]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: forge-auto-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
+  # Judges the pull request. It runs code that comes with it (cargo, plugin hooks, case scaffolds), so its token is
+  # read-only and it publishes nothing: its outputs are the verdict and the head commit it judged.
   gate:
     # Same-repository head branches only, never forks.
     if: >-
@@ -21,6 +22,11 @@ jobs:
        contains(github.event.pull_request.labels.*.name, 'forge-auto:drift'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.verdict.outputs.code }}
+      head_sha: ${{ steps.verdict.outputs.head_sha }}
     steps:
       - name: System packages (eval sandbox, Tauri 2 prerequisites)
         run: |
@@ -45,13 +51,6 @@ jobs:
         run: |
           cargo build --release --locked --manifest-path base/tools/forge-tools/Cargo.toml --target-dir "$RUNNER_TEMP/policy"
           echo "FORGE_POLICY_BIN=$RUNNER_TEMP/policy/release/forge-tools" >> "$GITHUB_ENV"
-      - name: Install forge-tools from head (plugin hooks)
-        run: cargo install --path head/tools/forge-tools --locked
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-      - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code@2.1.337
       - name: Kind from label
         id: kind
         env:
@@ -62,8 +61,46 @@ jobs:
           else
             echo "kind=retro" >> "$GITHUB_OUTPUT"
           fi
+      # The base policy runs before anything of head is built or run: once it passes, tools, scripts and hooks on
+      # head are the ones of main.
+      - name: Base policy
+        id: policy
+        working-directory: head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KIND: ${{ steps.kind.outputs.kind }}
+        run: |
+          set +e
+          out=$("$FORGE_POLICY_BIN" automerge-check --base "$BASE_SHA" --head "$HEAD_SHA" --kind "$KIND" 2>&1)
+          code=$?
+          echo "$out"
+          if [ "$code" != "0" ]; then
+            mkdir -p target/forge/gate
+            {
+              echo "# forge-gate: $KIND $BASE_SHA -> $HEAD_SHA"
+              echo "## Policy (automerge-check --kind $KIND)"
+              echo '```'
+              echo "$out"
+              echo '```'
+              echo
+              echo "**Result: not eligible: policy** (exit $code)"
+            } > target/forge/gate/summary.md
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Install forge-tools from head (plugin hooks)
+        if: steps.policy.outputs.code == '0'
+        run: cargo install --path head/tools/forge-tools --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.policy.outputs.code == '0'
+        with:
+          node-version: "22"
+      - name: Install Claude Code
+        if: steps.policy.outputs.code == '0'
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
       - name: Gate
         id: gate
+        if: steps.policy.outputs.code == '0'
         working-directory: head
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -78,26 +115,60 @@ jobs:
           set +e
           ../base/scripts/forge-gate.sh "$BASE_SHA" "$HEAD_SHA" "$KIND"
           echo "code=$?" >> "$GITHUB_OUTPUT"
-      - name: Comment summary
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-summary
+          path: head/target/forge/gate/summary.md
+          if-no-files-found: ignore
+      - name: Verdict
+        id: verdict
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file head/target/forge/gate/summary.md
-      - name: Merge or mark for review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          POLICY: ${{ steps.policy.outputs.code }}
+          GATE: ${{ steps.gate.outputs.code }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GATE_CODE: ${{ steps.gate.outputs.code }}
+        run: |
+          code=${POLICY:-2}
+          if [ "$code" = "0" ]; then code=${GATE:-2}; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  # Holds the write token and runs nothing that comes with the pull request: no checkout, only gh.
+  publish:
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: gate-summary
+          path: ${{ runner.temp }}/gate
+      - name: Comment, then merge or mark for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          GATE_CODE: ${{ needs.gate.outputs.code }}
           FORGE_AUTOMERGE: ${{ vars.FORGE_AUTOMERGE }}
           TITLE: ${{ github.event.pull_request.title }}
         run: |
+          summary="$RUNNER_TEMP/gate/summary.md"
+          if [ ! -s "$summary" ]; then
+            mkdir -p "$RUNNER_TEMP/gate"
+            echo "forge-gate left no summary; see the gate job of this run." > "$summary"
+          fi
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$summary"
           since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           recent=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
             --search "label:forge-auto:retro,forge-auto:drift merged:>=$since" --json number --jq 'length')
-          if [ "$GATE_CODE" = "0" ] && [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
+          if [ "$GATE_CODE" = "0" ] && [ -n "$HEAD_SHA" ] && [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
             gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
-              --subject "[forge-auto] $TITLE" --body-file head/target/forge/gate/summary.md
+              --subject "[forge-auto] $TITLE" --body-file "$summary"
           else
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-review
           fi

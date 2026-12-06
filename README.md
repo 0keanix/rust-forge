@@ -157,15 +157,23 @@ What runs when:
 
 - `ci.yml`, on every pull request and push to `main`: `cargo fmt --all -- --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`.
-- `drift.yml`, weekly (Monday 06:00 UTC) and on manual dispatch. Job `change` (read-only token, no push) runs
+- `drift.yml`, weekly (Monday 06:00 UTC) and on manual dispatch, in three jobs. `change` (read-only token) runs
   `forge-tools drift --write-prd target/forge/drift`; on exit 4 it takes the first PRD whose branch
   `forge-auto/drift-<skill>-<crate>-<version>` does not exist and has no open PR, runs Claude Code headless on it
-  with the plugin loaded, and uploads the diff. Job `gate` builds `forge-tools` from `main` for the policy, applies
-  the diff on that branch, runs `scripts/forge-gate.sh main HEAD drift`, then pushes, opens a PR labelled
-  `forge-auto:drift` with the gate summary, and merges it under the conditions below.
+  with the plugin loaded, and uploads the diff. `gate` (read-only token) builds the policy binary and installs
+  `forge-tools` from `main`, then applies the diff, runs the base policy and `scripts/forge-gate.sh`; its outputs
+  are the verdict and the sha256 of the diff it judged. `publish` runs only when the gate exits 0: on a fresh
+  checkout it checks that sha256, applies the diff, pushes the branch, opens a PR labelled `forge-auto:drift` with
+  the gate summary, and merges it under the conditions below. A change the gate rejects is not published; the run
+  fails and its summary shows why.
 - `forge-auto.yml`, on pull requests labelled `forge-auto:retro` or `forge-auto:drift` from a branch of this
-  repository (never forks): builds `forge-tools` from the base revision for `FORGE_POLICY_BIN`, runs the base
-  revision's `scripts/forge-gate.sh <base> <head> <kind>` in the head checkout and comments the summary.
+  repository (never forks), in two jobs. `gate` (read-only token) builds `forge-tools` from the base revision for
+  `FORGE_POLICY_BIN`, runs the base policy, then the base revision's `scripts/forge-gate.sh <base> <head> <kind>` in
+  the head checkout; its outputs are the verdict and the head commit it judged. `publish` checks out nothing: it
+  comments the summary and merges or labels the PR.
+
+A job that runs cargo, the gate or a case scaffold never has a write token, and a job with a write token runs only
+`git` and `gh`: code an automatic change can reach never meets the token that could merge it.
 
 A `forge-auto` PR is squash-merged (subject `[forge-auto] …`, body = gate summary, `--match-head-commit` with the
 commit the gate checked) only when the gate exits 0, `FORGE_AUTOMERGE` is `on`, and no other `forge-auto` PR was

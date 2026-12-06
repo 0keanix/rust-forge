@@ -21,6 +21,41 @@ fn workflows() -> Vec<(String, String, Yaml)> {
         .collect()
 }
 
+/// Whether the token of `job` can write: its own `permissions`, else the workflow's. No block at all means the
+/// repository default, which may be read-write, so it counts as write.
+fn can_write(doc: &Yaml, job: &Yaml) -> bool {
+    let perms = if job["permissions"].is_badvalue() {
+        &doc["permissions"]
+    } else {
+        &job["permissions"]
+    };
+    match perms {
+        Yaml::Hash(h) => h.values().any(|v| v.as_str() == Some("write")),
+        Yaml::String(s) => s != "read-all",
+        _ => true,
+    }
+}
+
+/// The `run` scripts of a job's steps, in order.
+fn runs(job: &Yaml) -> Vec<&str> {
+    job["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["run"].as_str())
+        .collect()
+}
+
+/// Index of the first step whose `run` contains `needle`.
+fn step_index(job: &Yaml, needle: &str) -> usize {
+    job["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .position(|s| s["run"].as_str().is_some_and(|r| r.contains(needle)))
+        .unwrap()
+}
+
 fn env_has_secret(env: &Yaml) -> bool {
     env.as_hash().is_some_and(|h| {
         h.values()
@@ -134,6 +169,132 @@ fn drift_jobs_are_split() {
         assert_ne!(v.as_str(), Some("write"));
     }
     assert_eq!(gate["needs"].as_str(), Some("change"));
+    let publish = &doc["jobs"]["publish"];
+    let needs: Vec<&str> = publish["needs"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter_map(Yaml::as_str)
+        .collect();
+    assert!(needs.contains(&"gate"), "{needs:?}");
+    assert_eq!(
+        publish["if"].as_str(),
+        Some("needs.gate.outputs.code == '0'")
+    );
+    assert!(runs(publish).concat().contains("sha256sum --check"));
+}
+
+/// A job that runs the gate, cargo, the eval wrapper or the agent executes code an automatic change can reach, so
+/// its token must be read-only.
+#[test]
+fn jobs_that_run_change_code_cannot_write() {
+    let mut judged = Vec::new();
+    for (name, _, doc) in workflows() {
+        for (job_name, job) in doc["jobs"].as_hash().unwrap() {
+            let run = runs(job).concat();
+            if [
+                "forge-gate.sh",
+                "cargo ",
+                "scaffold",
+                "plugin-eval",
+                "claude -p",
+            ]
+            .iter()
+            .any(|n| run.contains(n))
+            {
+                assert!(!can_write(&doc, job), "{name}: {job_name:?}");
+                judged.push(format!("{name}:{}", job_name.as_str().unwrap()));
+            }
+        }
+    }
+    assert_eq!(
+        judged,
+        [
+            "ci.yml:check",
+            "forge-auto.yml:gate",
+            "drift.yml:change",
+            "drift.yml:gate"
+        ]
+    );
+}
+
+/// A job whose token can write runs neither cargo nor anything from the repository: git, gh and the two actions
+/// that fetch its inputs.
+#[test]
+fn jobs_that_can_write_run_no_repository_code() {
+    let mut writers = Vec::new();
+    for (name, _, doc) in workflows() {
+        for (job_name, job) in doc["jobs"].as_hash().unwrap() {
+            if !can_write(&doc, job) {
+                continue;
+            }
+            writers.push(format!("{name}:{}", job_name.as_str().unwrap()));
+            let run = runs(job).concat();
+            for needle in [
+                "cargo",
+                "scripts/",
+                ".sh",
+                "forge-tools",
+                "plugin-eval",
+                "claude",
+                "npm ",
+                "bash ",
+                "./",
+            ] {
+                assert!(!run.contains(needle), "{name}: {job_name:?} runs {needle}");
+            }
+            for step in job["steps"].as_vec().unwrap() {
+                if let Some(uses) = step["uses"].as_str() {
+                    assert!(
+                        uses.starts_with("actions/checkout@")
+                            || uses.starts_with("actions/download-artifact@"),
+                        "{name}: {job_name:?} uses {uses}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(writers, ["forge-auto.yml:publish", "drift.yml:publish"]);
+}
+
+/// The publish job of forge-auto.yml never checks out the pull request.
+#[test]
+fn forge_auto_publish_has_no_checkout() {
+    let doc = workflows().remove(1).2;
+    let publish = &doc["jobs"]["publish"];
+    for step in publish["steps"].as_vec().unwrap() {
+        assert!(
+            !step["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/checkout@"))
+        );
+    }
+    let run = runs(publish).concat();
+    assert!(run.contains("--match-head-commit \"$HEAD_SHA\""), "{run}");
+    assert!(
+        publish["steps"].as_vec().unwrap().iter().any(|s| {
+            s["env"]["HEAD_SHA"].as_str() == Some("${{ needs.gate.outputs.head_sha }}")
+        })
+    );
+}
+
+/// Nothing of a change is built or run before the base policy judged it.
+#[test]
+fn base_tools_and_policy_come_before_change_code() {
+    let all = workflows();
+    // drift.yml: the policy binary and the hooks' forge-tools are built from main before the patch is applied,
+    // and the base policy runs before the gate.
+    let gate = &all[2].2["jobs"]["gate"];
+    let apply = step_index(gate, "git apply");
+    assert!(step_index(gate, "cargo build --release --locked") < apply);
+    assert!(step_index(gate, "cargo install --path tools/forge-tools") < apply);
+    let policy = step_index(gate, "automerge-check");
+    assert!(apply < policy && policy < step_index(gate, "forge-gate.sh"));
+    // forge-auto.yml: the base policy runs before head's forge-tools is built.
+    let gate = &all[1].2["jobs"]["gate"];
+    let policy = step_index(gate, "automerge-check");
+    assert!(policy < step_index(gate, "cargo install --path head/tools/forge-tools"));
+    assert!(policy < step_index(gate, "forge-gate.sh"));
 }
 
 #[test]

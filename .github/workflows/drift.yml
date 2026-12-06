@@ -81,15 +81,19 @@ jobs:
           name: drift-change
           path: ${{ runner.temp }}/change
 
-  # Judges the change; pull requests opened with GITHUB_TOKEN start no other workflow, so it merges itself.
+  # Judges the change. It runs cargo, the plugin hooks and the case scaffold on it, so its token is read-only and it
+  # publishes nothing: its outputs are the verdict, the main commit it judged against and the sha256 of the patch.
   gate:
     needs: change
     if: needs.change.outputs.branch != ''
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    outputs:
+      code: ${{ steps.verdict.outputs.code }}
+      patch_sha256: ${{ steps.patch.outputs.sha256 }}
+      base_sha: ${{ steps.base.outputs.sha }}
     steps:
       - name: System packages (eval sandbox, Tauri 2 prerequisites)
         run: |
@@ -104,62 +108,130 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - name: Build policy forge-tools from main
+      # Both binaries are built from main before the patch is applied: the policy that judges the change and the
+      # forge-tools the plugin hooks call must not come from that change.
+      - name: Build the policy and install forge-tools from main
+        id: base
         run: |
           cargo build --release --locked --manifest-path tools/forge-tools/Cargo.toml --target-dir "$RUNNER_TEMP/policy"
           echo "FORGE_POLICY_BIN=$RUNNER_TEMP/policy/release/forge-tools" >> "$GITHUB_ENV"
+          cargo install --path tools/forge-tools --locked
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: drift-change
           path: ${{ runner.temp }}/change
-      - name: Commit the change on its branch
-        id: commit
+      - name: Apply the change
+        id: patch
         run: |
-          branch=$(cat "$RUNNER_TEMP/change/branch.txt")
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/change/change.patch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           git config user.name "forge-auto"
           git config user.email "forge-auto@users.noreply.github.com"
-          git switch -c "$branch"
+          git switch -c forge-auto/under-test
           git apply --index "$RUNNER_TEMP/change/change.patch"
-          git commit -m "drift: ${branch#forge-auto/drift-}"
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install forge-tools from head (plugin hooks)
-        run: cargo install --path tools/forge-tools --locked
+          git commit -m "drift change under test"
+      # Before anything of the patched tree runs: once the base policy passes, tools, scripts and hooks in the tree
+      # are the ones of main.
+      - name: Base policy
+        id: policy
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          set +e
+          "$FORGE_POLICY_BIN" automerge-check --base "$BASE_SHA" --head HEAD --kind drift
+          echo "code=$?" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.policy.outputs.code == '0'
         with:
           node-version: "22"
       - name: Install Claude Code
+        if: steps.policy.outputs.code == '0'
         run: npm install -g @anthropic-ai/claude-code@2.1.337
       - name: Gate
         id: gate
+        if: steps.policy.outputs.code == '0'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FORGE_EVAL_MODEL: ${{ vars.FORGE_EVAL_MODEL || 'claude-opus-5-5' }}
           FORGE_EVAL_JUDGE_MODEL: ${{ vars.FORGE_EVAL_JUDGE_MODEL }}
           FORGE_EVAL_MAX_COST: ${{ vars.FORGE_EVAL_MAX_COST || '15' }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
           set +e
-          scripts/forge-gate.sh main HEAD drift
+          scripts/forge-gate.sh "$BASE_SHA" HEAD drift
           echo "code=$?" >> "$GITHUB_OUTPUT"
-      - name: Push, open PR, merge or mark for review
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-summary
+          path: target/forge/gate/summary.md
+          if-no-files-found: ignore
+      # A change that is not eligible is not published; the job fails so the run shows it.
+      - name: Verdict
+        id: verdict
+        if: always()
+        env:
+          POLICY: ${{ steps.policy.outputs.code }}
+          GATE: ${{ steps.gate.outputs.code }}
+        run: |
+          code=${POLICY:-2}
+          if [ "$code" = "0" ]; then code=${GATE:-2}; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ -f target/forge/gate/summary.md ]; then cat target/forge/gate/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$code"
+
+  # Holds the write token and executes nothing from the change: a fresh checkout of the main commit the gate judged
+  # against, the patch checked against the sha256 the gate judged, then git and gh only. Pull requests opened with
+  # GITHUB_TOKEN start no other workflow, so this job merges itself.
+  publish:
+    needs: [change, gate]
+    if: needs.gate.outputs.code == '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.base_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift-change
+          path: ${{ runner.temp }}/change
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate-summary
+          path: ${{ runner.temp }}/gate
+      - name: Check the patch, commit, push, open the PR, merge or mark for review
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ steps.commit.outputs.branch }}
-          HEAD_SHA: ${{ steps.commit.outputs.sha }}
-          GATE_CODE: ${{ steps.gate.outputs.code }}
+          BRANCH: ${{ needs.change.outputs.branch }}
+          PATCH_SHA256: ${{ needs.gate.outputs.patch_sha256 }}
           FORGE_AUTOMERGE: ${{ vars.FORGE_AUTOMERGE }}
-        # The checkout keeps no credentials, so the code the gate ran never saw a write token; it exists only here.
         run: |
+          case "$BRANCH" in
+            forge-auto/drift-*) ;;
+            *) echo "unexpected branch name: $BRANCH" >&2; exit 1 ;;
+          esac
+          echo "$PATCH_SHA256  $RUNNER_TEMP/change/change.patch" | sha256sum --check --strict -
+          git config user.name "forge-auto"
+          git config user.email "forge-auto@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git apply --index "$RUNNER_TEMP/change/change.patch"
+          git commit -m "drift: ${BRANCH#forge-auto/drift-}"
+          head_sha=$(git rev-parse HEAD)
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
           title="drift: ${BRANCH#forge-auto/drift-}"
+          summary="$RUNNER_TEMP/gate/summary.md"
           gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" \
-            --label forge-auto:drift --body-file target/forge/gate/summary.md
+            --label forge-auto:drift --body-file "$summary"
           since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           recent=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
             --search "label:forge-auto:retro,forge-auto:drift merged:>=$since" --json number --jq 'length')
-          if [ "$GATE_CODE" = "0" ] && [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
-            gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
-              --subject "[forge-auto] $title" --body-file target/forge/gate/summary.md
+          if [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
+            gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$head_sha" \
+              --subject "[forge-auto] $title" --body-file "$summary"
           else
             gh pr edit "$BRANCH" --repo "$GITHUB_REPOSITORY" --add-label needs-review
           fi
