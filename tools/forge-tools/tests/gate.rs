@@ -10,10 +10,11 @@ use common::{TempDir, write};
 
 const STUB_CLAUDE: &str = r#"#!/usr/bin/env bash
 # Canned `claude plugin eval`: score and exit code per "<side> <case>" from $STUB_SCORES (default 0.9, exit 0).
-name=""; json=""; out=""
+name=""; json=""; out=""; runs=default
 while [ $# -gt 0 ]; do
   case $1 in
     --case) name=$2; shift ;;
+    --runs) runs=$2; shift ;;
     --json) json=$2; shift ;;
     --output-dir) out=$2; shift ;;
   esac
@@ -22,6 +23,7 @@ done
 side=head
 case $out in */target/forge/gate/*) side=base ;; esac
 echo "$side $name" >> "$STUB_LOG"
+echo "$side $name $runs" >> "$STUB_LOG.runs"
 score=0.9; code=0
 line=$(grep "^$side $name " "$STUB_SCORES" 2>/dev/null | head -1)
 if [ -n "$line" ]; then set -- $line; score=$3; code=${4:-0}; fi
@@ -124,6 +126,16 @@ impl Fixture {
         v
     }
 
+    fn runs_log(&self) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_to_string(self.tmp.path().join("log.runs"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        v.sort();
+        v
+    }
+
     fn path_forge_tools_used(&self) -> bool {
         self.tmp.path().join("log.path-forge-tools").exists()
     }
@@ -211,6 +223,25 @@ fn happy_path_and_web_selection() {
     assert!(summary.contains("| domain-web | 0.9 | 0.9 |"), "{summary}");
     assert!(summary.contains("Total eval cost: $0.60"), "{summary}");
     assert!(summary.contains("eligible"));
+}
+
+#[test]
+fn trigger_cases_run_five_times_others_default() {
+    let f = Fixture::new();
+    f.drift_change();
+    let (code, out) = f.gate("drift", true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        f.runs_log(),
+        lines(&[
+            "base domain-web default",
+            "head domain-web default",
+            "base trigger-rust-negative-1 5",
+            "head trigger-rust-negative-1 5",
+            "base trigger-rust-positive-1 5",
+            "head trigger-rust-positive-1 5",
+        ])
+    );
 }
 
 #[test]

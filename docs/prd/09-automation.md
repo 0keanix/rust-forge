@@ -96,7 +96,10 @@ Runs in a checkout of the head revision. Steps, stopping at the first failure:
    - every case directory added under `evals/` is selected on head (step 3 already ran it on base).
    The full suite is not run: 15 cases at the default 3 runs cost about $13 per revision, twice per gate, and the
    wrapper's per-call ceiling (`FORGE_EVAL_MAX_COST`, default 15) would turn that into exit 2 and a failed gate.
-   Explain this where the selection is defined. Every selected case must reach the threshold on head, and the mean
+   Explain this where the selection is defined. Trigger cases run `FORGE_GATE_TRIGGER_RUNS` times (default 5), the
+   others at their default: a trigger case scores the share of runs in which the skill fired, and the first live gate
+   run (README "Automation") saw one flip at 3 runs move the mean by more than the tolerance. Every selected case
+   must reach the threshold on head, and the mean
    head score over the cases that exist on both revisions must be at least the base mean minus
    `FORGE_GATE_TOLERANCE` (default 0.05: three runs with 2-of-3 judge votes make single scores noisy, and a small
    allowance stops noise from blocking every change; a larger drop is a real regression).
@@ -188,7 +191,8 @@ All verified by `cargo test --workspace`, offline, unless stated. Tests never ca
   path (exit 0); case selection per §5 step 4 (a change under `skills/rust-domain-web/` runs `domain-web` and the
   trigger cases only, a change under `agents/` runs the core cases, and no other case is run); a new retro case that already passes on base (exit 1); head below threshold (exit 1); head overall
   score below base minus tolerance (exit 1); eval exit 2 (gate exit 1); a policy violation stops before any eval;
-  with `FORGE_POLICY_BIN` set, the policy step runs that binary and not `forge-tools` from `PATH`.
+  with `FORGE_POLICY_BIN` set, the policy step runs that binary and not `forge-tools` from `PATH`;
+  trigger cases are run with `--runs 5` and the others without `--runs`.
 - A-5 Workflow files parse as YAML; `forge-auto.yml` checks that the head repository equals the base repository and
   reads `FORGE_AUTOMERGE`; every `uses:` names a 40-character commit SHA; no `secrets.` reference sits in a job- or
   workflow-level `env`; every `gh pr merge` passes `--match-head-commit`; `drift.yml` has separate `change` and

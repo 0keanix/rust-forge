@@ -10,6 +10,10 @@
 #   FORGE_GATE_TOLERANCE  allowed drop of the mean head score below the base mean (default 0.05: three runs with
 #                         2-of-3 judge votes make single scores noisy, and a small allowance stops noise from
 #                         blocking every change; a larger drop is a real regression).
+#   FORGE_GATE_TRIGGER_RUNS runs per trigger-* case (default 5). A trigger case scores the share of runs in which the
+#                         skill fired, so at 3 runs one flip moves it by 0.33 and the mean over a typical selection
+#                         by more than the tolerance (the first live gate run saw exactly that); at 5 runs one flip
+#                         moves the mean by less, and one miss in 5 still meets the 0.8 threshold.
 set -uo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -30,6 +34,7 @@ cd "$root" || exit 2
 threshold=${FORGE_EVAL_THRESHOLD:-0.8}
 tolerance=${FORGE_GATE_TOLERANCE:-0.05}
 policy_bin=${FORGE_POLICY_BIN:-forge-tools}
+trigger_runs=${FORGE_GATE_TRIGGER_RUNS:-5}
 gate_dir="$root/target/forge/gate"
 mkdir -p "$gate_dir" || exit 2
 summary_file="$gate_dir/summary.md"
@@ -68,9 +73,11 @@ read_cost() {
 
 # run_eval <plugin-dir> <case> <json-file>: sets eval_score; returns 0 ok, 1 eval exit 2 (partial), 2 infra error.
 run_eval() {
-  local plugin=$1 name=$2 out=$3 code cost
+  local plugin=$1 name=$2 out=$3 code cost runs=()
   rm -f "$out"
-  "$root/scripts/plugin-eval.sh" "$plugin" --case "$name" --ablation none --json "$out" >"$out.log" 2>&1
+  [[ $name == trigger-* ]] && runs=(--runs "$trigger_runs")
+  "$root/scripts/plugin-eval.sh" "$plugin" --case "$name" "${runs[@]+"${runs[@]}"}" --ablation none --json "$out" \
+    >"$out.log" 2>&1
   code=$?
   if [[ $code -eq 2 ]]; then
     return 1

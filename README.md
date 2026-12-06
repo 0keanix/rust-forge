@@ -217,4 +217,5 @@ showed two things that keep any skill change from passing today:
   every skill change selects the trigger cases, so every such gate fails the threshold. The final stage measures and
   fixes trigger hit rates.
 - Trigger scores at 3 runs are noisy: `trigger-rust-positive-1` went from 1 to 0.33 between base and head with no
-  related change, which moved the mean by more than `FORGE_GATE_TOLERANCE`.
+  related change, which moved the mean by more than `FORGE_GATE_TOLERANCE`. The gate now runs trigger cases 5 times
+  (`FORGE_GATE_TRIGGER_RUNS`), which raises the cost of a gate like this one to about $10.
