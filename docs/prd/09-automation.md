@@ -45,8 +45,8 @@ README.md                            # "Automation" section
 
 `docs/prd/templates/drift-update.md`: a PRD for one skill and one crate. It asks to update the skill text to the new
 version using the crate's official changelog or migration guide (one version step at a time when several were
-skipped), set `metadata.forge-verified` to the new version, update the version pinned by that domain's eval case
-scaffold, change nothing outside that skill directory and that eval case, and leave every `graders/` file unchanged.
+skipped), set `metadata.forge-verified` to the new version, update the version (and the `Cargo.lock` checksum) pinned by that domain's
+eval case `scaffold.sh`, and change nothing outside that skill directory and that one file (§4 enforces this).
 Its acceptance criteria are the domain criteria D-1–D-4 plus: the new `metadata.forge-verified` version equals the
 target version.
 
@@ -59,21 +59,26 @@ Deterministic policy over `git diff --name-status base...head`. Prints every vio
 |---|---|---|
 | Changed paths are only under `skills/`, `agents/` and `evals/` | ✓ | ✓ |
 | Changes under `skills/` touch exactly one skill directory | — | ✓ |
-| No file under an existing case's `graders/` is modified or deleted, and no case directory is deleted | ✓ | ✓ |
+| No file of an existing case is modified or deleted, and no case directory is deleted | ✓ | — |
+| In existing cases only `scaffold.sh` of `domain-<d>` changes, where `<d>` is the touched skill's domain; no case directory is deleted | — | ✓ |
 | At least one new case directory is added under `evals/` | ✓ | — |
 | The `model:` line of every agent is unchanged | ✓ | ✓ |
 | Total added plus deleted lines ≤ `FORGE_AUTOMERGE_MAX_LINES` (default 200) | ✓ | ✓ |
 | For drift: the touched skill's `metadata.forge-verified` changed, and only versions changed | — | ✓ |
 
-The first three rows exist so an automatic change can never edit the gate that judges it: CI, hooks, tools, scripts,
-PRDs and existing graders are out of reach. The line limit keeps automatic changes small enough to read in the
-history. Explain each default in a comment where it is defined.
+The path and case rows exist so an automatic change can never edit the gate that judges it: CI, hooks, tools,
+scripts, PRDs and existing cases are out of reach (a reworded `prompt.md` could make a case easier as surely as an
+edited grader). Drift must update the version its domain case's scaffold pins, so that one file is the exception. The line
+limit keeps automatic changes small enough to read in the history. Explain each default in a comment where it is defined.
 
 ## 5. `scripts/forge-gate.sh <base-rev> <head-rev> <retro|drift>`
 
 Runs in a checkout of the head revision. Steps, stopping at the first failure:
 
-1. `forge-tools automerge-check --base <base> --head <head> --kind <kind>`.
+1. `automerge-check --base <base> --head <head> --kind <kind>`, run by the binary in `FORGE_POLICY_BIN` when set,
+   otherwise `forge-tools` on `PATH`. The workflows set it to a `forge-tools` built from base: the policy that
+   judges a change must not come from that change. Once the base policy passes, tools, scripts and CI are unchanged
+   on head, so the remaining steps may run from the head checkout.
 2. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 3. Retro only: for each new case directory, create a worktree of base under `target/forge/gate/`, copy the new case
    into its `evals/`, and run `scripts/plugin-eval.sh <worktree> --case <name> --ablation none --json <file>`. Each
@@ -115,17 +120,32 @@ without a pin CI ran on a different model than the local measurements in README 
 
 - `ci.yml`: on pull requests and pushes to `main`: fmt, clippy with `-D warnings`, `cargo test --workspace`.
 - `forge-auto.yml`: on `pull_request` (labeled, synchronize) when the PR has label `forge-auto:retro` or
-  `forge-auto:drift` and its head branch is in this repository (never forks). Installs Rust, Claude Code,
-  `forge-tools`; runs `scripts/forge-gate.sh` with the kind taken from the label; posts the summary as a PR comment.
-  Merges with squash when all of these hold: gate exit 0; repository variable `FORGE_AUTOMERGE` is `on`; no other
-  `forge-auto` PR was merged in the last 24 hours. The squash commit subject starts with `[forge-auto]` and the body
-  carries the gate summary. Otherwise it adds label `needs-review` and leaves the PR open.
-- `drift.yml`: weekly cron plus `workflow_dispatch`. Runs `forge-tools drift --write-prd target/forge/drift`. When
-  exit code is 4, takes the first PRD only (one change per week keeps cost and review load bounded), creates branch
-  `forge-auto/drift-<skill>-<crate>-<version>`, runs Claude Code headless on that PRD with the plugin loaded and a
-  job timeout, commits, runs `scripts/forge-gate.sh main HEAD drift`, opens the PR with label `forge-auto:drift` and
-  the summary, and applies the same merge conditions as `forge-auto.yml` within this job. It does the merge itself
-  because pull requests opened with the default `GITHUB_TOKEN` do not start other workflows.
+  `forge-auto:drift` and its head branch is in this repository (never forks). Builds `forge-tools` from a checkout of
+  the base revision and sets `FORGE_POLICY_BIN` to it; checks out head, installs Rust, Claude Code and `forge-tools`
+  from head (for the hooks), and runs `scripts/forge-gate.sh` with the kind taken from the label; posts the summary as
+  a PR comment. Merges with squash when all of these hold: gate exit 0; repository variable `FORGE_AUTOMERGE` is
+  `on`; no other `forge-auto` PR was merged in the last 24 hours. The merge passes `--match-head-commit` with the
+  commit the gate checked, so a commit pushed after the gate is never merged unchecked. The squash commit subject
+  starts with `[forge-auto]` and the body carries the gate summary. Otherwise it adds label `needs-review` and leaves
+  the PR open.
+- `drift.yml`: weekly cron plus `workflow_dispatch`, in two jobs, so the agent that reads outside text (changelogs,
+  migration guides) never holds a token that can write to the repository and never runs in the job that judges it.
+  - `change` job, `permissions: contents: read`, checkout with `persist-credentials: false`. Runs `forge-tools drift
+    --write-prd target/forge/drift`. When exit code is 4, takes the first PRD whose branch
+    `forge-auto/drift-<skill>-<crate>-<version>` does not exist and has no open PR (one change per week keeps cost and
+    review load bounded; an existing branch or PR means the pair is already in flight, and running again would pay
+    for nothing). Runs Claude Code headless on that PRD with the plugin loaded and a step timeout; the Claude
+    credential is set only in that step's `env`. Uploads the resulting `git diff` and the chosen branch name as an
+    artifact. No write token, no push.
+  - `gate` job, needs `change`, `permissions: contents: write, pull-requests: write`. Checks out main, builds
+    `forge-tools` from it for `FORGE_POLICY_BIN`, applies the patch, commits on the branch, runs
+    `scripts/forge-gate.sh main HEAD drift`, and only then pushes, opens the PR with label `forge-auto:drift` and the
+    summary, and applies the same merge conditions as `forge-auto.yml`, including `--match-head-commit`. It merges
+    itself because pull requests opened with the default `GITHUB_TOKEN` do not start other workflows.
+- In every workflow: pin each action to a full commit SHA with the version in a comment (a tag can be moved), pin
+  the Claude Code npm package to an exact version, check out with `persist-credentials: false` unless a later step
+  of that job pushes, and put each secret only in the `env` of the steps that use it, never at job or workflow level,
+  so third-party actions and builds of head code do not see it.
 - Secrets and variables, documented in README: the Claude credential the docs name for CI, `FORGE_AUTOMERGE`
   (`on` to enable, anything else disables automerge), optional `FORGE_EVAL_MODEL`, `FORGE_EVAL_JUDGE_MODEL`,
   `FORGE_EVAL_MAX_COST`.
@@ -134,7 +154,8 @@ without a pin CI ran on a different model than the local measurements in README 
 
 What runs when; secrets and the variable; how to turn automerge off (`FORGE_AUTOMERGE` to `off`); how to revert an
 automerged change (`git revert` the `[forge-auto]` commit; the revert is itself a release); that installs receive a
-merge only when marketplace auto-update is enabled; the expected cost per gate run measured once (step 5 below).
+merge only when marketplace auto-update is enabled; a line "Cost per gate run: not measured yet" that the owner
+replaces after the first live run (A-6).
 
 ## 8. Acceptance criteria
 
@@ -150,11 +171,16 @@ All verified by `cargo test --workspace`, offline, unless stated. Tests never ca
 - A-4 `forge-gate.sh` on a temporary git repository, with a stub `claude` placed first on `PATH` (returns canned JSON and exit codes) covers: happy
   path (exit 0); case selection per §5 step 4 (a change under `skills/rust-domain-web/` runs `domain-web` and the
   trigger cases only, a change under `agents/` runs the core cases, and no other case is run); a new retro case that already passes on base (exit 1); head below threshold (exit 1); head overall
-  score below base minus tolerance (exit 1); eval exit 2 (gate exit 1); a policy violation stops before any eval.
+  score below base minus tolerance (exit 1); eval exit 2 (gate exit 1); a policy violation stops before any eval;
+  with `FORGE_POLICY_BIN` set, the policy step runs that binary and not `forge-tools` from `PATH`.
 - A-5 Workflow files parse as YAML; `forge-auto.yml` checks that the head repository equals the base repository and
-  reads `FORGE_AUTOMERGE`; `actionlint` passes on all workflows when installed, otherwise the test prints SKIPPED.
-- A-6 Outside `cargo test`: run `scripts/forge-gate.sh` once locally on a throwaway branch that adds a trivial retro
-  case and a one-line skill edit; record the outcome and cost in README "Automation".
+  reads `FORGE_AUTOMERGE`; every `uses:` names a 40-character commit SHA; no `secrets.` reference sits in a job- or
+  workflow-level `env`; every `gh pr merge` passes `--match-head-commit`; `drift.yml` has separate `change` and
+  `gate` jobs and the `change` job has no write permission; `actionlint` passes on all workflows when installed, otherwise the test prints SKIPPED.
+- A-6 Not part of the stage run (it is a paid eval run outside `--max-cost`): after acceptance the owner runs
+  `scripts/forge-gate.sh` once locally on a throwaway branch that adds a trivial retro case and a one-line skill
+  edit, and records the outcome and cost in README "Automation". Do not run `scripts/plugin-eval.sh` or
+  `claude plugin eval` in this stage.
 
 ## 9. Out of scope
 

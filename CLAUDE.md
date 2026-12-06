@@ -102,8 +102,8 @@ line contradicts it.
   and `LOKI_ROUTER` unset (router off) the steps are: intake project-model on claude-sonnet-5-5 (on later runs often
   reused from loki's cache with no model call); already-done check
   does not run for a PRD file (only with `LOKI_E10_ALREADY_DONE_CHECK=1`); plan is skipped when the task is sized
-  normal, and when loki sizes it large plan runs on claude-opus-5-5 although the start line says "plan sonnet (fast
-  tier)" (stage core); Wall is written by claude-sonnet-5-5 in parallel with implement (killed after 180 s on stage
+  normal, and when loki sizes it large the plan session may be reported as claude-opus-5-5 (stage core) or billed to
+  claude-sonnet-5-5 (stage automation) while the start line says "plan sonnet (fast tier)": read `cost.per_model`; Wall is written by claude-sonnet-5-5 in parallel with implement (killed after 180 s on stage
   core; since ffi-mobile it finishes on its own in about a minute); implement and fix on claude-opus-5-5.
 - Wall tests were TypeScript on the early stages and are Rust (`tests/loki_wall_*.rs`) since ffi-mobile. loki may
   discard them (for example for referencing paths that do not exist yet); then
