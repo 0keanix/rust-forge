@@ -118,3 +118,7 @@ line contradicts it.
 - The implementer may run `scripts/plugin-eval.sh` itself (D-5 of a domain stage). That cost is not counted by
   `--max-cost` or the receipt; report it separately from the eval output under `target/plugin-eval/`.
 - With `--no-pr`, `--deep` only raises time limits (run 2700 s, implement 1800 s); the deep verify pass needs a PR.
+- A new `loki start` deletes the unmerged `loki/*` branches left by earlier runs ("removed N run branch(es) left by
+  earlier runs", seen on the second run of stage automation). A copy of each stays in
+  `.loki/runs/<id>/branch.bundle`; restore one with `git fetch <bundle> <branch>:<branch>`. Say so in step 2 when a
+  stage is run again while its earlier branch still exists.
