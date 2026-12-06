@@ -17,17 +17,23 @@ real defects, and writes the final report.
      is detected as that domain;
    - F-3 the README "Domains" section lists exactly the 8 domain skills, and the README "Evals" table has a row for
      every case.
-4. Read all `docs/validation/*.md`. Any row not PASS, or any listed risk that a test could cover, gets a fix or a
+4. Rewrite the exact-phrase checks in `tools/forge-tools/tests/v_*.rs`. A check that a skill contains a fixed
+   sentence blocks every retro and drift change that rewords it (`09-automation.md` §5), because those changes may
+   not edit tests. Keep each check's intent: replace "contains this sentence" with checks that survive rewording
+   (key API names, versions, section topics), and keep every regression check for a defect a validation fixed as a
+   check that the wrong statement is absent. Do not drop a check without saying in the report what replaced it.
+5. Read all `docs/validation/*.md`. Any row not PASS, or any listed risk that a test could cover, gets a fix or a
    test now.
-5. Check the skill set as a whole: descriptions do not overlap so much that two skills would trigger on the same
+6. Check the skill set as a whole: descriptions do not overlap so much that two skills would trigger on the same
    request (a domain skill and the core skill complementing each other is intended); the core skill points to
    domain skills through `forge-tools domains`, not by listing them.
-6. Install check: `cargo install --path tools/forge-tools --root target/forge-install` succeeds, and the installed
+7. Install check: `cargo install --path tools/forge-tools --root target/forge-install` succeeds, and the installed
    binary answers `--version`.
-7. Run the full suite once: `scripts/plugin-eval.sh . --ablation none --json target/forge/final-eval.json`. Record
+8. Run the full suite once: `FORGE_EVAL_MAX_COST=30 scripts/plugin-eval.sh . --ablation none --json
+   target/forge/final-eval.json` (15 cases at 3 runs cost about $13, close to the default ceiling of 15). Record
    overall score, cases passed, cost. Any case below threshold gets a fix or an explanation in the report. Then run
    the trigger cases alone (`--tag trigger --ablation none`) and report the positive and negative hit rates.
-8. Write `docs/validation/final.md` in the report format of `docs/prd/validate.md`, plus a section
+9. Write `docs/validation/final.md` in the report format of `docs/prd/validate.md`, plus a section
    "Manual steps for the owner": add the repo as a marketplace and install the plugin; enable marketplace auto-update;
    GitHub secrets and the `FORGE_AUTOMERGE` variable from `09-automation.md`; how to stop automerge and how to revert
    an automerged change; Fable fallback via `models set --strong opus`. Commit.
@@ -38,7 +44,8 @@ real defects, and writes the final report.
 - FV-2 Tests for F-1, F-2 and F-3 exist and pass.
 - FV-3 Every acceptance criterion of the PRDs listed in step 2 has a PASS row with a named test in
   `docs/validation/final.md`.
-- FV-4 The install check in step 6 passes.
-- FV-5 The report gives the suite score, cost and trigger hit rates from step 7; positive trigger hit rate is at
+- FV-4 The install check in step 7 passes.
+- FV-5 The report gives the suite score, cost and trigger hit rates from step 8; positive trigger hit rate is at
   least 0.8 and negative false-positive rate at most 0.2, or the report names the descriptions that miss.
-- FV-6 No test was deleted or ignored by this run.
+- FV-6 No test was deleted or ignored by this run, except exact-phrase checks replaced under step 4, each named in
+  the report with its replacement.

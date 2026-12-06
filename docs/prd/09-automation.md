@@ -79,11 +79,23 @@ Runs in a checkout of the head revision. Steps, stopping at the first failure:
    into its `evals/`, and run `scripts/plugin-eval.sh <worktree> --case <name> --ablation none --json <file>`. Each
    new case must score below the threshold on base. A case that already passes on base does not show a gap, so the
    change is not proven.
-4. Run the full suite on head and on base with `--ablation none --json`. Head must exit 0 (every case at or above
-   the threshold), and head `aggregates.overallScore` must be at least base minus `FORGE_GATE_TOLERANCE`
-   (default 0.05: three runs with 2-of-3 judge votes make single scores noisy, and a small allowance stops noise
-   from blocking every change; a larger drop is a real regression).
+4. Run the affected cases on head and on base with `--ablation none --json`, one `scripts/plugin-eval.sh` call per
+   case. Affected cases, from `git diff --name-status base...head`:
+   - a change under `skills/rust-domain-<d>/` selects `domain-<d>`;
+   - a change under `skills/rust-forge/` or `agents/` selects every `core-*` case;
+   - any change under `skills/` also selects every `trigger-*` case, since a description may change;
+   - every case directory added under `evals/` is selected on head (step 3 already ran it on base).
+   The full suite is not run: 15 cases at the default 3 runs cost about $13 per revision, twice per gate, and the
+   wrapper's per-call ceiling (`FORGE_EVAL_MAX_COST`, default 15) would turn that into exit 2 and a failed gate.
+   Explain this where the selection is defined. Every selected case must reach the threshold on head, and the mean
+   head score over the cases that exist on both revisions must be at least the base mean minus
+   `FORGE_GATE_TOLERANCE` (default 0.05: three runs with 2-of-3 judge votes make single scores noisy, and a small
+   allowance stops noise from blocking every change; a larger drop is a real regression).
 5. Any `claude plugin eval` exit code 2 (partial: cost ceiling or credentials) fails the gate.
+
+Until the final stage (`99-final.md`) replaces the exact-phrase checks in `tools/forge-tools/tests/v_*.rs`, a retro or
+drift change that rewords skill text can fail step 2. The gate then reports not eligible and the pull request goes to
+`needs-review`. That is expected: do not widen the allowed paths in §4 to let automatic changes edit tests.
 
 Prints a markdown summary (rule results, per-case scores on base and head, overall scores, cost) to stdout and to
 `target/forge/gate/summary.md`. Exit 0 eligible, 1 not eligible, 2 infrastructure error.
@@ -92,7 +104,14 @@ Prints a markdown summary (rule results, per-case scores on base and head, overa
 
 Read the current GitHub Actions docs and the Claude Code docs for CI install, authentication
 (https://code.claude.com/docs/en/authentication) and headless mode before writing them. Pin action versions.
-Linux runners need `bubblewrap` and `socat` for the eval sandbox (per the plugin-evals docs); install them.
+All workflows run on `ubuntu-latest`. Linux runners need `bubblewrap` and `socat` for the eval sandbox (per the
+plugin-evals docs); install them. Jobs that run the gate also install the Linux system packages from the Tauri 2
+prerequisites guide (WebKitGTK 4.1 and the rest), because the `domain-desktop` case grades a build of a Tauri app
+crate, and `forge-tools` from the checked-out head with `cargo install --path tools/forge-tools --locked`, because
+the plugin's hooks call `forge-tools` from `PATH` (README "Evals"). Hook-driven builds inside `claude plugin eval` were
+measured on macOS only; the first gate run on the runner is their first check on Linux, and README "Automation" says
+so. The gate jobs set `FORGE_EVAL_MODEL` from a repository variable of that name, defaulting to `claude-opus-5-5`:
+without a pin CI ran on a different model than the local measurements in README "Evals".
 
 - `ci.yml`: on pull requests and pushes to `main`: fmt, clippy with `-D warnings`, `cargo test --workspace`.
 - `forge-auto.yml`: on `pull_request` (labeled, synchronize) when the PR has label `forge-auto:retro` or
@@ -129,7 +148,8 @@ All verified by `cargo test --workspace`, offline, unless stated. Tests never ca
 - A-3 `automerge-check`: one test per rule in §4 for each kind it applies to, on temporary git repositories, plus a
   happy path for each kind.
 - A-4 `forge-gate.sh` on a temporary git repository, with a stub `claude` placed first on `PATH` (returns canned JSON and exit codes) covers: happy
-  path (exit 0); a new retro case that already passes on base (exit 1); head below threshold (exit 1); head overall
+  path (exit 0); case selection per §5 step 4 (a change under `skills/rust-domain-web/` runs `domain-web` and the
+  trigger cases only, a change under `agents/` runs the core cases, and no other case is run); a new retro case that already passes on base (exit 1); head below threshold (exit 1); head overall
   score below base minus tolerance (exit 1); eval exit 2 (gate exit 1); a policy violation stops before any eval.
 - A-5 Workflow files parse as YAML; `forge-auto.yml` checks that the head repository equals the base repository and
   reads `FORGE_AUTOMERGE`; `actionlint` passes on all workflows when installed, otherwise the test prints SKIPPED.
