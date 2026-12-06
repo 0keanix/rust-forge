@@ -206,4 +206,15 @@ auto-update is enabled (the plugin has no `version` field).
 Hook-driven builds inside `claude plugin eval` were measured on macOS only; the first gate run on a Linux runner is
 their first check on Linux.
 
-Cost per gate run: not measured yet
+Cost per gate run, measured once (A-6, 2026-12-06, macOS, local `scripts/forge-gate.sh main HEAD retro`, agent and
+judge `claude-opus-5-5`): $7.60 and 19 minutes for a throwaway change that added a trivial retro case and edited one
+line of `rust-domain-cli`. That selected `domain-cli` and the five trigger cases on base and head plus the new case on
+base, 14 eval calls at 3 runs: `domain-cli` about $1.27 per revision, each trigger case about $0.35–0.50. Outcome: not
+eligible, as it should be for this change (the new case scored 0 on head as on base, so it showed no fix). The run also
+showed two things that keep any skill change from passing today:
+
+- `trigger-rust-positive-2` scores 0 on `main` (no skill fires for a "how should I add a subcommand" question), and
+  every skill change selects the trigger cases, so every such gate fails the threshold. The final stage measures and
+  fixes trigger hit rates.
+- Trigger scores at 3 runs are noisy: `trigger-rust-positive-1` went from 1 to 0.33 between base and head with no
+  related change, which moved the mean by more than `FORGE_GATE_TOLERANCE`.
