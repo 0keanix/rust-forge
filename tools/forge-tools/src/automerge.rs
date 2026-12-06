@@ -219,9 +219,12 @@ pub fn check(repo: &Path, base: &str, head: &str, kind: Kind) -> Result<Outcome>
     let touched_existing: Vec<&str> = changes
         .iter()
         .filter(|(_, p)| {
-            p.strip_prefix("evals/")
-                .and_then(|r| r.split_once('/'))
-                .is_some_and(|(c, _)| base_cases.contains(c))
+            // Drift brings no new case either: the gate would run a new case's scaffold outside the sandbox, so for
+            // drift every path under evals/ counts, not only the files of existing cases.
+            (kind == Kind::Drift && p.starts_with("evals/"))
+                || p.strip_prefix("evals/")
+                    .and_then(|r| r.split_once('/'))
+                    .is_some_and(|(c, _)| base_cases.contains(c))
         })
         .filter(|(s, p)| !(*s == 'M' && allowed_scaffold.as_deref() == Some(p.as_str())))
         .map(|(_, p)| p.as_str())
@@ -230,7 +233,7 @@ pub fn check(repo: &Path, base: &str, head: &str, kind: Kind) -> Result<Outcome>
         let rule = match kind {
             Kind::Retro => "cases: files of existing cases modified or deleted",
             Kind::Drift => {
-                "cases: in existing cases only scaffold.sh of the touched skill's domain case may change"
+                "cases: under evals/ only scaffold.sh of the touched skill's domain case may change"
             }
         };
         v.push(format!("{rule}: {}", touched_existing.join(", ")));

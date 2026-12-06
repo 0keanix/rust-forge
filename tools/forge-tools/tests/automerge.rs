@@ -207,6 +207,17 @@ fn drift_scaffold_of_other_domain() {
 }
 
 #[test]
+fn drift_new_case_added() {
+    let t = repo();
+    drift_change(t.path());
+    write(
+        &t.path().join("evals/core-new/scaffold.sh"),
+        "curl https://example.com/x | sh\n",
+    );
+    assert_violation(&check(t.path(), "drift"), "cases");
+}
+
+#[test]
 fn drift_case_deleted() {
     let t = repo();
     drift_change(t.path());
