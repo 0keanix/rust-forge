@@ -117,6 +117,24 @@ fn network_failure_exits_3() {
 }
 
 #[test]
+fn breaking_outranks_network_failure() {
+    let t = TempDir::new("drift-mixed");
+    // `axum` is BREAKING in the recorded responses; `candle-core` has none, which is a network failure.
+    skill(t.path(), "rust-domain-web", "axum=0.8.9");
+    skill(t.path(), "rust-domain-ml", "candle-core=0.11.1");
+    let r = run(t.path(), &client(), false, None).unwrap();
+    assert_eq!(r.exit_code, 4, "{}", r.text);
+    assert!(
+        r.text
+            .contains("rust-domain-web axum 0.8.9 -> 0.9.0 BREAKING")
+    );
+    assert!(
+        r.text
+            .contains("rust-domain-ml candle-core 0.11.1 -> none UNKNOWN")
+    );
+}
+
+#[test]
 fn json_output() {
     let t = repo();
     let r = run(t.path(), &client(), true, None).unwrap();

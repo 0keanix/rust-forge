@@ -214,11 +214,12 @@ pub fn run(
         }
     }
 
-    // A network failure leaves the result unknown, so it outranks a breaking finding.
-    let exit_code = if findings.iter().any(|f| f.network_error) {
-        3
-    } else if findings.iter().any(|f| f.class == Class::Breaking) {
+    // A breaking finding is certain whatever happened to the other crates, so it outranks a network failure:
+    // one unreachable crate must not hold back the update of another.
+    let exit_code = if findings.iter().any(|f| f.class == Class::Breaking) {
         4
+    } else if findings.iter().any(|f| f.network_error) {
+        3
     } else {
         0
     };
