@@ -145,6 +145,34 @@ fn manifest_git_dependency_needs_marker() {
 }
 
 #[test]
+fn manifest_allows_local_and_inherited_dependencies() {
+    let dir = manifest_dir("pre-local");
+    assert_allowed(edit(
+        dir.path(),
+        "anyhow = \"1\"\n",
+        "anyhow = \"1\"\ndebounce = { path = \"../debounce\" }\n",
+    ));
+    assert_allowed(edit(
+        dir.path(),
+        "anyhow = \"1\"\n",
+        "anyhow = \"1\"\ncore-lib = { path = \"../core-lib\", version = \"0.1\" }\n",
+    ));
+    assert_allowed(edit(
+        dir.path(),
+        "anyhow = \"1\"\n",
+        "anyhow = \"1\"\ntokio = { workspace = true, features = [\"rt\"] }\n",
+    ));
+    assert_denied(
+        edit(
+            dir.path(),
+            "anyhow = \"1\"\n",
+            "anyhow = \"1\"\ntokio = { workspace = false, version = \"1\" }\n",
+        ),
+        "tokio",
+    );
+}
+
+#[test]
 fn manifest_ignores_other_files() {
     let dir = manifest_dir("pre-other");
     let input = json!({

@@ -43,7 +43,7 @@ Optional, used by the gates; a missing tool makes its gate `SKIPPED`, never pass
 ## Components
 
 - Hooks (`hooks/hooks.json`): PreToolUse on Edit|Write → `forge-tools hook pre-edit-manifest` (blocks hand-added
-  dependencies and version changes in `Cargo.toml`); PostToolUse on Edit|Write|MultiEdit →
+  registry and git dependencies and version changes in `Cargo.toml`; `path` and `workspace = true` pass); PostToolUse on Edit|Write|MultiEdit →
   `forge-tools hook post-edit` (rustfmt and `cargo check` after `.rs` edits); Stop → `forge-tools hook stop`
   (`gates full` when Rust sources or manifests changed). Written against the Claude Code hooks reference
   (https://code.claude.com/docs/en/hooks) as read on 2026-11-04.

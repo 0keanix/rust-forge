@@ -105,7 +105,8 @@ Every handler exits 0 silently when the working directory is not inside a cargo 
   all dependency tables (`dependencies`, `dev-dependencies`, `build-dependencies`, `workspace.dependencies`,
   target-specific tables). Block a new dependency or a changed version with reason
   `use cargo add <name> after forge-tools crate-check <name>`. Allow feature changes, removals, and anything outside
-  dependency tables. Allow a git dependency only when the line carries the comment `# forge: allow-git`.
+  dependency tables. Allow a dependency with `path` or `workspace = true`: crate-check vets registry crates, and an
+  inherited one was checked when it entered `workspace.dependencies`. Allow a git dependency only when the line carries the comment `# forge: allow-git`.
 
 ### 3.6 `forge-tools models set --strong <fable|opus> [--plugin-root <path>]`
 

@@ -69,3 +69,6 @@ facts in the code.
   responses and assert the process exit code.
 - `hook pre-edit-manifest` (§3.5) must compare `workspace.dependencies` and `build-dependencies` too; the T-6 tests
   cover `dependencies`, `dev-dependencies` and a target-specific table only. Add a block case for each of the two.
+- `hook pre-edit-manifest` denied local `path` and `workspace = true` dependencies (found in stage embedded; the
+  domain skills advise splitting logic into a local crate). Fixed after that stage: both now pass, covered by
+  `tests/hook.rs::manifest_allows_local_and_inherited_dependencies`. The two block cases above are still missing.

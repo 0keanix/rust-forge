@@ -230,6 +230,11 @@ struct Dep {
     name: String,
     source: Vec<(String, String)>,
     git: bool,
+    /// A crate from this repository (`path`) or one inherited from `[workspace.dependencies]`
+    /// (`workspace = true`). crate-check vets registry crates, so it has nothing to say about a local
+    /// crate, and an inherited one was vetted when it was added to the workspace table, which this
+    /// hook also guards.
+    local: bool,
 }
 
 fn dep_of(name: &str, item: &toml_edit::Item) -> Dep {
@@ -247,10 +252,15 @@ fn dep_of(name: &str, item: &toml_edit::Item) -> Dep {
         }
     }
     let git = source.iter().any(|(k, _)| k == "git");
+    let local = !git
+        && source
+            .iter()
+            .any(|(k, v)| k == "path" || (k == "workspace" && v == "true"));
     Dep {
         name: name.to_owned(),
         source,
         git,
+        local,
     }
 }
 
@@ -309,7 +319,7 @@ fn pre_edit_manifest(cwd: &Path, input: &Value) -> Option<Value> {
     let after: toml_edit::DocumentMut = after_text.parse().ok()?;
     let before = collect_deps(&before);
     for (key, dep) in collect_deps(&after) {
-        if before.get(&key).is_some_and(|b| b.source == dep.source) {
+        if dep.local || before.get(&key).is_some_and(|b| b.source == dep.source) {
             continue;
         }
         if dep.git && has_allow_git(&after_text, &dep.name) {
