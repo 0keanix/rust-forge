@@ -73,9 +73,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           KIND: ${{ steps.kind.outputs.kind }}
+        # The gate script comes from the base checkout, like the policy binary: a change must not bring its own judge.
         run: |
           set +e
-          scripts/forge-gate.sh "$BASE_SHA" "$HEAD_SHA" "$KIND"
+          ../base/scripts/forge-gate.sh "$BASE_SHA" "$HEAD_SHA" "$KIND"
           echo "code=$?" >> "$GITHUB_OUTPUT"
       - name: Comment summary
         env:

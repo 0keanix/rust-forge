@@ -85,6 +85,70 @@ fn model_line(text: &str) -> Option<String> {
         .map(|l| l.trim().to_owned())
 }
 
+/// Length of the dotted version number (`0.8.9`, `1.2`) at the start of `s`, or 0 when there is none.
+fn version_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    let digits = |from: usize| {
+        b.iter()
+            .skip(from)
+            .take_while(|c| c.is_ascii_digit())
+            .count()
+    };
+    let mut len = digits(0);
+    let mut dotted = false;
+    while len > 0 && b.get(len) == Some(&b'.') {
+        let n = digits(len + 1);
+        if n == 0 {
+            break;
+        }
+        len += 1 + n;
+        dotted = true;
+    }
+    if dotted { len } else { 0 }
+}
+
+/// `line` with every dotted version number and every `checksum = "…"` value replaced by a placeholder, so two
+/// lines that differ only in those compare equal. A bare integer is not a version: `exit 0` must not become `exit 1`.
+fn mask_versions(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if let Some(value) = rest
+            .strip_prefix("checksum")
+            .map(str::trim_start)
+            .and_then(|r| r.strip_prefix('='))
+            .map(str::trim_start)
+            .and_then(|r| r.strip_prefix('"'))
+            && let Some((_, after)) = value.split_once('"')
+        {
+            out.push_str("checksum = \"<checksum>\"");
+            rest = after;
+            continue;
+        }
+        let len = version_len(rest);
+        if len > 0 {
+            out.push_str("<version>");
+            rest = rest.get(len..).unwrap_or_default();
+            continue;
+        }
+        out.push(c);
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
+    }
+    out
+}
+
+/// What changed in a drift scaffold beyond version numbers and checksum values, or `None`.
+fn scaffold_violation(old: &str, new: &str) -> Option<String> {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    if old.len() != new.len() {
+        return Some(format!("{} lines became {}", old.len(), new.len()));
+    }
+    old.iter()
+        .zip(&new)
+        .position(|(a, b)| mask_versions(a) != mask_versions(b))
+        .map(|i| format!("line {}", i + 1))
+}
+
 fn max_lines() -> u64 {
     std::env::var("FORGE_AUTOMERGE_MAX_LINES")
         .ok()
@@ -170,6 +234,18 @@ pub fn check(repo: &Path, base: &str, head: &str, kind: Kind) -> Result<Outcome>
             }
         };
         v.push(format!("{rule}: {}", touched_existing.join(", ")));
+    }
+
+    // Drift scaffold contents. The gate runs this script outside the sandbox, so an automatic change may move the
+    // versions it pins and nothing else.
+    if let Some(path) = &allowed_scaffold
+        && changes.iter().any(|(s, p)| *s == 'M' && p == path)
+        && let (Some(old), Some(new)) = (show(repo, &merge_base, path), show(repo, head, path))
+        && let Some(what) = scaffold_violation(&old, &new)
+    {
+        v.push(format!(
+            "scaffold: {path} changes more than version numbers and checksum values ({what})"
+        ));
     }
 
     // New case for retro.

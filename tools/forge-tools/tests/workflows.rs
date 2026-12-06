@@ -86,6 +86,41 @@ fn forge_auto_checks_repository_and_automerge() {
     assert!(text.contains("vars.FORGE_AUTOMERGE"));
     assert!(text.contains("FORGE_POLICY_BIN"));
     assert!(text.contains("gh pr merge"));
+    // The gate script is the base revision's, never the one the pull request brings.
+    assert!(text.contains(" ../base/scripts/forge-gate.sh "));
+    assert!(!text.contains(" scripts/forge-gate.sh "));
+}
+
+#[test]
+fn checkouts_never_persist_credentials() {
+    let mut checkouts = 0;
+    for (name, _, doc) in workflows() {
+        for (job_name, job) in doc["jobs"].as_hash().unwrap() {
+            for step in job["steps"].as_vec().unwrap() {
+                if !step["uses"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("actions/checkout@"))
+                {
+                    continue;
+                }
+                checkouts += 1;
+                assert_eq!(
+                    step["with"]["persist-credentials"].as_bool(),
+                    Some(false),
+                    "{name}: {job_name:?}"
+                );
+            }
+        }
+    }
+    assert!(checkouts >= 5, "{checkouts}");
+}
+
+#[test]
+fn gate_script_is_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/forge-gate.sh");
+    let mode = std::fs::metadata(script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "{mode:o}");
 }
 
 #[test]

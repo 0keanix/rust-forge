@@ -100,6 +100,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -147,8 +148,9 @@ jobs:
           HEAD_SHA: ${{ steps.commit.outputs.sha }}
           GATE_CODE: ${{ steps.gate.outputs.code }}
           FORGE_AUTOMERGE: ${{ vars.FORGE_AUTOMERGE }}
+        # The checkout keeps no credentials, so the code the gate ran never saw a write token; it exists only here.
         run: |
-          git push origin "$BRANCH"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
           title="drift: ${BRANCH#forge-auto/drift-}"
           gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" \
             --label forge-auto:drift --body-file target/forge/gate/summary.md

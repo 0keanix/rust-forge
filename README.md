@@ -164,17 +164,18 @@ What runs when:
   the diff on that branch, runs `scripts/forge-gate.sh main HEAD drift`, then pushes, opens a PR labelled
   `forge-auto:drift` with the gate summary, and merges it under the conditions below.
 - `forge-auto.yml`, on pull requests labelled `forge-auto:retro` or `forge-auto:drift` from a branch of this
-  repository (never forks): builds `forge-tools` from the base revision for `FORGE_POLICY_BIN`, runs
-  `scripts/forge-gate.sh <base> <head> <kind>` on the head checkout and comments the summary.
+  repository (never forks): builds `forge-tools` from the base revision for `FORGE_POLICY_BIN`, runs the base
+  revision's `scripts/forge-gate.sh <base> <head> <kind>` in the head checkout and comments the summary.
 
 A `forge-auto` PR is squash-merged (subject `[forge-auto] …`, body = gate summary, `--match-head-commit` with the
 commit the gate checked) only when the gate exits 0, `FORGE_AUTOMERGE` is `on`, and no other `forge-auto` PR was
 merged in the last 24 hours. Otherwise it gets the label `needs-review` and stays open.
 
 `forge-tools automerge-check --base <rev> --head <rev> --kind <retro|drift>` is the policy: only `skills/`,
-`agents/` and `evals/` may change, existing cases stay untouched (drift may change only its domain case's
-`scaffold.sh`), agents' `model:` lines stay unchanged, and the diff stays within `FORGE_AUTOMERGE_MAX_LINES`
-(default 200). Until the exact-phrase checks in `tools/forge-tools/tests/v_*.rs` are replaced, a change that
+`agents/` and `evals/` may change, existing cases stay untouched (drift may change only version numbers and
+`checksum = "…"` values in its domain case's `scaffold.sh`), agents' `model:` lines stay unchanged, and the diff
+stays within `FORGE_AUTOMERGE_MAX_LINES` (default 200). No checkout keeps credentials; the write token exists only in
+the step that pushes. Until the exact-phrase checks in `tools/forge-tools/tests/v_*.rs` are replaced, a change that
 rewords skill text can fail the gate's `cargo test` and go to `needs-review`.
 
 Secrets and variables (repository settings):
