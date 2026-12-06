@@ -39,7 +39,12 @@ fn lib_crate_still_runs_doctests() {
     let out = run(&["gates", "full"], dir.path(), "");
     let text = stdout(&out);
     assert_ne!(out.status.code(), Some(0), "{text}");
-    assert!(text.contains("FAIL G4-doctest"), "{text}");
+    // Without cargo-nextest G3 is plain `cargo test`, which runs the doctest itself and fails before G4.
+    assert!(
+        text.contains("FAIL G4-doctest")
+            || (text.contains("FAIL G3-test") && text.contains("src/lib.rs - add_one")),
+        "{text}"
+    );
     assert!(!text.contains("SKIPPED G4-doctest"), "{text}");
 }
 

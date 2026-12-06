@@ -25,7 +25,8 @@ echo "$side $name" >> "$STUB_LOG"
 score=0.9; code=0
 line=$(grep "^$side $name " "$STUB_SCORES" 2>/dev/null | head -1)
 if [ -n "$line" ]; then set -- $line; score=$3; code=${4:-0}; fi
-printf '{"score": %s, "cost_usd": 0.1}\n' "$score" > "$json"
+# Same shape as a real aggregate-result.json (schemaVersion 1), reduced to the fields a reader may use.
+printf '{"schemaVersion": 1, "costUsd": 0.1, "partial": false, "cases": [{"name": "%s", "aggregates": {"score": %s}}], "aggregates": {"casesTotal": 1, "overallScore": %s}}\n' "$name" "$score" "$score" > "$json"
 exit $code
 "#;
 
@@ -208,6 +209,7 @@ fn happy_path_and_web_selection() {
     );
     let summary = std::fs::read_to_string(f.repo().join("target/forge/gate/summary.md")).unwrap();
     assert!(summary.contains("| domain-web | 0.9 | 0.9 |"), "{summary}");
+    assert!(summary.contains("Total eval cost: $0.60"), "{summary}");
     assert!(summary.contains("eligible"));
 }
 

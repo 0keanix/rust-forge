@@ -56,13 +56,14 @@ finish() {
   exit "$code"
 }
 
-# Read score and cost from a `claude plugin eval --json` file. The keys tried below cover the shapes seen so far;
-# a file without a score is an infrastructure error.
+# Read score and cost from a `claude plugin eval --json` file (schemaVersion 1, the shape of aggregate-result.json:
+# `aggregates.overallScore`, `costUsd`). Each call runs one case, so the overall score is that case's score.
+# A file without a score is an infrastructure error.
 read_score() {
-  jq -r '(.score // .overall_score // .summary.score // .cases[0].score // empty)' "$1" 2>/dev/null
+  jq -r '.aggregates.overallScore // empty' "$1" 2>/dev/null
 }
 read_cost() {
-  jq -r '(.cost_usd // .total_cost_usd // .summary.cost_usd // 0)' "$1" 2>/dev/null || echo 0
+  jq -r '.costUsd // 0' "$1" 2>/dev/null || echo 0
 }
 
 # run_eval <plugin-dir> <case> <json-file>: sets eval_score; returns 0 ok, 1 eval exit 2 (partial), 2 infra error.

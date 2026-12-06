@@ -187,6 +187,9 @@ Secrets and variables (repository settings):
 | `FORGE_EVAL_JUDGE_MODEL` | variable, optional | judge model for eval runs |
 | `FORGE_EVAL_MAX_COST` | variable, optional | per-call cost ceiling of `scripts/plugin-eval.sh` (default 15) |
 
+Labels, created once (`gh label create <name>`): `forge-auto:retro`, `forge-auto:drift`, `needs-review`. The
+workflows add them and fail when one is missing.
+
 Turn automerge off: set `FORGE_AUTOMERGE` to `off`. Revert an automerged change: `git revert` the `[forge-auto]`
 commit and push; the revert is itself a release. Installs receive a merge to `main` only when marketplace
 auto-update is enabled (the plugin has no `version` field).
