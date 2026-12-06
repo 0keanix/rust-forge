@@ -21,3 +21,6 @@ expect_used = "deny"
 panic = "deny"
 dbg_macro = "deny"
 todo = "deny"
+
+[dev-dependencies]
+yaml-rust2 = "0.13.2"

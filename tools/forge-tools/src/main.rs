@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use forge_tools::{crate_check, diag, domains, gates, hook, models, util};
+use forge_tools::{automerge, crate_check, diag, domains, drift, gates, hook, models, util};
 
 #[derive(Parser)]
 #[command(
@@ -30,6 +30,24 @@ enum Cmd {
     CrateCheck { name: String },
     /// Detect project domains from dependencies.
     Domains,
+    /// Compare the crate versions domain skills were verified against with crates.io.
+    Drift {
+        /// Print a JSON array instead of lines.
+        #[arg(long)]
+        json: bool,
+        /// Write one update PRD per BREAKING pair into this directory.
+        #[arg(long, value_name = "DIR")]
+        write_prd: Option<PathBuf>,
+    },
+    /// Check whether an automatic change may be merged automatically.
+    AutomergeCheck {
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        head: String,
+        #[arg(long, value_enum)]
+        kind: automerge::Kind,
+    },
     /// Claude Code hook handlers (hook JSON on stdin).
     Hook {
         #[arg(value_enum)]
@@ -85,6 +103,25 @@ fn run() -> Result<i32> {
             let dir = std::env::current_dir().context("reading current directory")?;
             print!("{}", domains::run(&dir)?);
             Ok(0)
+        }
+        Cmd::Drift { json, write_prd } => {
+            let dir = std::env::current_dir().context("reading current directory")?;
+            let report = drift::run(&dir, &crate_check::UreqClient, json, write_prd.as_deref())?;
+            print!("{}", report.text);
+            Ok(report.exit_code)
+        }
+        Cmd::AutomergeCheck { base, head, kind } => {
+            let dir = std::env::current_dir().context("reading current directory")?;
+            match automerge::check(&dir, &base, &head, kind) {
+                Ok(outcome) => {
+                    print!("{}", outcome.text());
+                    Ok(outcome.exit_code())
+                }
+                Err(e) => {
+                    eprintln!("forge-tools automerge-check: {e:#}");
+                    Ok(2)
+                }
+            }
         }
         Cmd::Hook { event } => {
             // A hook must never break the session: errors become a silent exit 0.

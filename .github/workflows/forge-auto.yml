@@ -1,0 +1,102 @@
+name: forge-auto
+
+on:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: forge-auto-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # Same-repository head branches only, never forks.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name &&
+      (contains(github.event.pull_request.labels.*.name, 'forge-auto:retro') ||
+       contains(github.event.pull_request.labels.*.name, 'forge-auto:drift'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: System packages (eval sandbox, Tauri 2 prerequisites)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - name: Build policy forge-tools from base
+        run: |
+          cargo build --release --locked --manifest-path base/tools/forge-tools/Cargo.toml --target-dir "$RUNNER_TEMP/policy"
+          echo "FORGE_POLICY_BIN=$RUNNER_TEMP/policy/release/forge-tools" >> "$GITHUB_ENV"
+      - name: Install forge-tools from head (plugin hooks)
+        run: cargo install --path head/tools/forge-tools --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Kind from label
+        id: kind
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if echo "$LABELS" | grep -q '"forge-auto:drift"'; then
+            echo "kind=drift" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=retro" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Gate
+        id: gate
+        working-directory: head
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_EVAL_MODEL: ${{ vars.FORGE_EVAL_MODEL || 'claude-opus-5-5' }}
+          FORGE_EVAL_JUDGE_MODEL: ${{ vars.FORGE_EVAL_JUDGE_MODEL }}
+          FORGE_EVAL_MAX_COST: ${{ vars.FORGE_EVAL_MAX_COST || '15' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KIND: ${{ steps.kind.outputs.kind }}
+        run: |
+          set +e
+          scripts/forge-gate.sh "$BASE_SHA" "$HEAD_SHA" "$KIND"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Comment summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file head/target/forge/gate/summary.md
+      - name: Merge or mark for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATE_CODE: ${{ steps.gate.outputs.code }}
+          FORGE_AUTOMERGE: ${{ vars.FORGE_AUTOMERGE }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
+            --search "label:forge-auto:retro,forge-auto:drift merged:>=$since" --json number --jq 'length')
+          if [ "$GATE_CODE" = "0" ] && [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
+            gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
+              --subject "[forge-auto] $TITLE" --body-file head/target/forge/gate/summary.md
+          else
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-review
+          fi

@@ -150,3 +150,48 @@ Domain skills (`rust-domain-*`) are loaded by the domain that `forge-tools domai
 - `rust-domain-embedded` (domain `embedded`, key crates `embassy-executor`, `cortex-m`): `no_std` firmware, embassy tasks,
   timers and per-chip HAL crates, `.cargo/config.toml` targets and probe-rs runners, RTT and `defmt` logging,
   `memory.x` layout, logic in a `no_std` library crate tested on the host.
+
+## Automation
+
+What runs when:
+
+- `ci.yml`, on every pull request and push to `main`: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo test --workspace`.
+- `drift.yml`, weekly (Monday 06:00 UTC) and on manual dispatch. Job `change` (read-only token, no push) runs
+  `forge-tools drift --write-prd target/forge/drift`; on exit 4 it takes the first PRD whose branch
+  `forge-auto/drift-<skill>-<crate>-<version>` does not exist and has no open PR, runs Claude Code headless on it
+  with the plugin loaded, and uploads the diff. Job `gate` builds `forge-tools` from `main` for the policy, applies
+  the diff on that branch, runs `scripts/forge-gate.sh main HEAD drift`, then pushes, opens a PR labelled
+  `forge-auto:drift` with the gate summary, and merges it under the conditions below.
+- `forge-auto.yml`, on pull requests labelled `forge-auto:retro` or `forge-auto:drift` from a branch of this
+  repository (never forks): builds `forge-tools` from the base revision for `FORGE_POLICY_BIN`, runs
+  `scripts/forge-gate.sh <base> <head> <kind>` on the head checkout and comments the summary.
+
+A `forge-auto` PR is squash-merged (subject `[forge-auto] …`, body = gate summary, `--match-head-commit` with the
+commit the gate checked) only when the gate exits 0, `FORGE_AUTOMERGE` is `on`, and no other `forge-auto` PR was
+merged in the last 24 hours. Otherwise it gets the label `needs-review` and stays open.
+
+`forge-tools automerge-check --base <rev> --head <rev> --kind <retro|drift>` is the policy: only `skills/`,
+`agents/` and `evals/` may change, existing cases stay untouched (drift may change only its domain case's
+`scaffold.sh`), agents' `model:` lines stay unchanged, and the diff stays within `FORGE_AUTOMERGE_MAX_LINES`
+(default 200). Until the exact-phrase checks in `tools/forge-tools/tests/v_*.rs` are replaced, a change that
+rewords skill text can fail the gate's `cargo test` and go to `needs-review`.
+
+Secrets and variables (repository settings):
+
+| Name | Kind | Use |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | secret | Claude credential for headless Claude Code and `claude plugin eval` |
+| `FORGE_AUTOMERGE` | variable | `on` enables automerge; anything else disables it |
+| `FORGE_EVAL_MODEL` | variable, optional | model for eval runs (default `claude-opus-5-5`, as the local measurements) |
+| `FORGE_EVAL_JUDGE_MODEL` | variable, optional | judge model for eval runs |
+| `FORGE_EVAL_MAX_COST` | variable, optional | per-call cost ceiling of `scripts/plugin-eval.sh` (default 15) |
+
+Turn automerge off: set `FORGE_AUTOMERGE` to `off`. Revert an automerged change: `git revert` the `[forge-auto]`
+commit and push; the revert is itself a release. Installs receive a merge to `main` only when marketplace
+auto-update is enabled (the plugin has no `version` field).
+
+Hook-driven builds inside `claude plugin eval` were measured on macOS only; the first gate run on a Linux runner is
+their first check on Linux.
+
+Cost per gate run: not measured yet

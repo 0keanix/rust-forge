@@ -1,0 +1,163 @@
+name: drift
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Reads outside text (changelogs, migration guides): no write token, no push.
+  change:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ steps.pick.outputs.branch }}
+    steps:
+      - name: System packages (eval sandbox)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install forge-tools
+        run: cargo install --path tools/forge-tools --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Drift check and pick one PRD
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          forge-tools drift --write-prd target/forge/drift
+          code=$?
+          set -e
+          if [ "$code" != "4" ]; then
+            echo "drift exit $code: nothing to do"
+            exit 0
+          fi
+          # One change per week; an existing branch or open PR means the pair is already in flight.
+          for prd in target/forge/drift/drift-*.md; do
+            name=$(basename "$prd" .md)
+            branch="forge-auto/$name"
+            if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then continue; fi
+            open=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq 'length')
+            if [ "$open" != "0" ]; then continue; fi
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+            echo "prd=$prd" >> "$GITHUB_OUTPUT"
+            break
+          done
+      - name: Claude Code headless on the PRD
+        if: steps.pick.outputs.branch != ''
+        timeout-minutes: 45
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PRD: ${{ steps.pick.outputs.prd }}
+        run: |
+          claude -p "Implement the PRD in $PRD exactly. Change only the files it allows." \
+            --plugin-dir . --permission-mode acceptEdits \
+            --allowedTools "Bash,Edit,Write,Read,Grep,Glob,WebFetch"
+      - name: Save patch
+        if: steps.pick.outputs.branch != ''
+        env:
+          BRANCH: ${{ steps.pick.outputs.branch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/change"
+          git add -A -- skills agents evals
+          git diff --cached --binary > "$RUNNER_TEMP/change/change.patch"
+          echo "$BRANCH" > "$RUNNER_TEMP/change/branch.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pick.outputs.branch != ''
+        with:
+          name: drift-change
+          path: ${{ runner.temp }}/change
+
+  # Judges the change; pull requests opened with GITHUB_TOKEN start no other workflow, so it merges itself.
+  gate:
+    needs: change
+    if: needs.change.outputs.branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: System packages (eval sandbox, Tauri 2 prerequisites)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - name: Build policy forge-tools from main
+        run: |
+          cargo build --release --locked --manifest-path tools/forge-tools/Cargo.toml --target-dir "$RUNNER_TEMP/policy"
+          echo "FORGE_POLICY_BIN=$RUNNER_TEMP/policy/release/forge-tools" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift-change
+          path: ${{ runner.temp }}/change
+      - name: Commit the change on its branch
+        id: commit
+        run: |
+          branch=$(cat "$RUNNER_TEMP/change/branch.txt")
+          git config user.name "forge-auto"
+          git config user.email "forge-auto@users.noreply.github.com"
+          git switch -c "$branch"
+          git apply --index "$RUNNER_TEMP/change/change.patch"
+          git commit -m "drift: ${branch#forge-auto/drift-}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install forge-tools from head (plugin hooks)
+        run: cargo install --path tools/forge-tools --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
+      - name: Gate
+        id: gate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_EVAL_MODEL: ${{ vars.FORGE_EVAL_MODEL || 'claude-opus-5-5' }}
+          FORGE_EVAL_JUDGE_MODEL: ${{ vars.FORGE_EVAL_JUDGE_MODEL }}
+          FORGE_EVAL_MAX_COST: ${{ vars.FORGE_EVAL_MAX_COST || '15' }}
+        run: |
+          set +e
+          scripts/forge-gate.sh main HEAD drift
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Push, open PR, merge or mark for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+          HEAD_SHA: ${{ steps.commit.outputs.sha }}
+          GATE_CODE: ${{ steps.gate.outputs.code }}
+          FORGE_AUTOMERGE: ${{ vars.FORGE_AUTOMERGE }}
+        run: |
+          git push origin "$BRANCH"
+          title="drift: ${BRANCH#forge-auto/drift-}"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" \
+            --label forge-auto:drift --body-file target/forge/gate/summary.md
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged \
+            --search "label:forge-auto:retro,forge-auto:drift merged:>=$since" --json number --jq 'length')
+          if [ "$GATE_CODE" = "0" ] && [ "$FORGE_AUTOMERGE" = "on" ] && [ "$recent" = "0" ]; then
+            gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
+              --subject "[forge-auto] $title" --body-file target/forge/gate/summary.md
+          else
+            gh pr edit "$BRANCH" --repo "$GITHUB_REPOSITORY" --add-label needs-review
+          fi
