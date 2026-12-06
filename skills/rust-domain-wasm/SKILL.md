@@ -67,9 +67,9 @@ and getrandom 0.4.3. For any other version, confirm each name in that version's 
 ## 5. Yew (client-side rendering)
 
 - Enable the `csr` feature on `yew` for a client-side app; `ssr` and `hydration` are for server rendering.
-- yew 0.23: mount the root from `main` with `yew::Renderer::<App>::new().render()`. Function components
-  (`#[function_component]`) with hooks are the current style; check hook names and the `html!` syntax in the
-  pinned version's docs before use.
+- yew 0.23: mount the root from `main` with `yew::Renderer::<App>::new().render()`. Function components with
+  hooks are the current style; the attribute is `#[component]` (`#[function_component]` is kept as the older
+  name). Check hook names and the `html!` syntax in the pinned version's docs before use.
 - As with Leptos, compute the filtered list from state through the shared crate inside the component.
 
 ## 6. wasm-bindgen and browser APIs
@@ -90,8 +90,8 @@ and getrandom 0.4.3. For any other version, confirm each name in that version's 
   optional cargo feature that the app crate does not enable, and gate the code that uses them with the same
   `cfg` or `#[cfg(feature = "...")]`. That keeps the shared crate building on both targets.
 - `getrandom` (pulled in by `rand`, `uuid` and others) needs a browser backend on wasm32-unknown-unknown. For
-  getrandom 0.4 that is the `wasm_js` feature, plus the backend selection described in its docs for that version;
-  older major versions use different names, so read the docs of the version in `Cargo.lock`.
+  getrandom 0.4 that is the `wasm_js` crate feature alone, enabled in the app crate rather than in libraries, as
+  its docs advise; older versions use different names or flags, so read the docs of the version in `Cargo.lock`.
 - When a wasm build fails deep in a dependency, run `cargo tree --target wasm32-unknown-unknown -i <crate>` to find
   who pulls it in, then gate that edge instead of patching the dependency.
 
