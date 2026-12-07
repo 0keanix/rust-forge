@@ -52,7 +52,7 @@ Instructions for Claude, run in a checkout of this repository on `main`:
 1. Run `forge-tools journal summary --json`. Candidate patterns: rows of failure events only (`edit_check_fail`,
    `gate_fail`, `stop_loop_guard`, `manifest_block`, `fixer_unresolved`, and `crate_check` with a verdict other than
    `OK`) with count ≥ 3 and seen in ≥ 2 projects. `domains` rows are context for reading the others, not patterns:
-   every session writes one. A one-off is noise; two projects show the gap is in the plugin, not in one codebase.
+   a session writes one whenever a domain is detected. A one-off is noise; two projects show the gap is in the plugin, not in one codebase.
 2. Drop patterns already handled by an open `forge-auto:retro` PR or by an earlier retro case (see `evals/retro-*`).
 3. Take at most 3 patterns. For each, read the skill, reference or agent that should have prevented it.
 4. Write a new case `evals/retro-<YYYYMMDD>-<slug>/` that reproduces the pattern (scaffold plus graders), following
