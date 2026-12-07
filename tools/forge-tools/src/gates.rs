@@ -7,8 +7,8 @@ use std::process::Command;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::diag;
 use crate::util;
+use crate::{diag, journal};
 
 /// Gate level selected on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -54,6 +54,10 @@ pub struct Report {
     pub text: String,
     pub exit_code: i32,
     pub results: Vec<(String, Outcome)>,
+    /// Error codes (`E0000`) of the failed gate's diagnostics.
+    pub codes: Vec<String>,
+    /// Clippy lints (`clippy::name`) of the failed gate's diagnostics.
+    pub lints: Vec<String>,
 }
 
 struct Gate {
@@ -288,7 +292,9 @@ fn tail(text: &str, n: usize) -> String {
     lines[start..].join("\n")
 }
 
-fn run_gate(root: &Path, logs: &Path, ts: u64, gate: &Gate) -> Result<(Outcome, String)> {
+type GateRun = (Outcome, String, (Vec<String>, Vec<String>));
+
+fn run_gate(root: &Path, logs: &Path, ts: u64, gate: &Gate) -> Result<GateRun> {
     let out = Command::new("cargo")
         .args(&gate.args)
         .current_dir(root)
@@ -305,7 +311,11 @@ fn run_gate(root: &Path, logs: &Path, ts: u64, gate: &Gate) -> Result<(Outcome, 
         Outcome::Fail
     };
     let mut text = format!("{} {}\n", outcome.as_str(), gate.name);
+    let mut diags = (Vec::new(), Vec::new());
     if outcome == Outcome::Fail {
+        if gate.json {
+            diags = journal::codes_and_lints(&stdout);
+        }
         let detail = if gate.json {
             diag::summarize(&stdout).text
         } else {
@@ -314,7 +324,7 @@ fn run_gate(root: &Path, logs: &Path, ts: u64, gate: &Gate) -> Result<(Outcome, 
         text.push_str(&detail);
         text.push_str(&format!("log: {}\n", log.display()));
     }
-    Ok((outcome, text))
+    Ok((outcome, text, diags))
 }
 
 /// Run gates of `level` for the cargo workspace containing `dir`.
@@ -324,6 +334,8 @@ pub fn run(level: Level, dir: &Path) -> Result<Report> {
             text: "not a cargo project\n".to_owned(),
             exit_code: 2,
             results: Vec::new(),
+            codes: Vec::new(),
+            lints: Vec::new(),
         });
     };
     let gates = match level {
@@ -338,6 +350,7 @@ pub fn run(level: Level, dir: &Path) -> Result<Report> {
     let mut text = String::new();
     let mut results = Vec::new();
     let mut failed = false;
+    let mut diags = (Vec::new(), Vec::new());
     let miri = level == Level::Unsafe && !gates.is_empty() && miri_installed(&root);
     if level == Level::Unsafe && gates.is_empty() {
         text.push_str("no workspace member contains unsafe code\n");
@@ -361,11 +374,12 @@ pub fn run(level: Level, dir: &Path) -> Result<Report> {
             results.push((gate.name.clone(), Outcome::Skipped));
             continue;
         }
-        let (outcome, gate_text) = run_gate(&root, &logs, ts, gate)?;
+        let (outcome, gate_text, gate_diags) = run_gate(&root, &logs, ts, gate)?;
         text.push_str(&gate_text);
         results.push((gate.name.clone(), outcome));
         if outcome == Outcome::Fail {
             failed = true;
+            diags = gate_diags;
             break;
         }
     }
@@ -388,5 +402,7 @@ pub fn run(level: Level, dir: &Path) -> Result<Report> {
         text,
         exit_code: i32::from(failed),
         results,
+        codes: diags.0,
+        lints: diags.1,
     })
 }

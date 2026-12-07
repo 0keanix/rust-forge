@@ -29,8 +29,10 @@ fn lock_version(lock: &str, krate: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Report detected domains for the cargo project at `dir`.
-pub fn run(dir: &Path) -> Result<String> {
+/// Detected domains with the key crate found, in report order, and the workspace `Cargo.lock` text.
+type Detected = (Vec<(&'static str, &'static str)>, Option<String>);
+
+fn detect(dir: &Path) -> Result<Detected> {
     let out = Command::new("cargo")
         .args([
             "metadata",
@@ -59,11 +61,28 @@ pub fn run(dir: &Path) -> Result<String> {
     let lock = meta["workspace_root"]
         .as_str()
         .and_then(|root| std::fs::read_to_string(Path::new(root).join("Cargo.lock")).ok());
+    let found = MAPPING
+        .iter()
+        .filter_map(|(domain, crates)| {
+            crates
+                .iter()
+                .find(|c| deps.contains(c))
+                .map(|krate| (*domain, *krate))
+        })
+        .collect();
+    Ok((found, lock))
+}
+
+/// Names of the domains detected for the cargo project at `dir`.
+pub fn names(dir: &Path) -> Result<Vec<&'static str>> {
+    Ok(detect(dir)?.0.into_iter().map(|(d, _)| d).collect())
+}
+
+/// Report detected domains for the cargo project at `dir`.
+pub fn run(dir: &Path) -> Result<String> {
+    let (found, lock) = detect(dir)?;
     let mut text = String::new();
-    for (domain, crates) in MAPPING {
-        let Some(krate) = crates.iter().find(|c| deps.contains(c)) else {
-            continue;
-        };
+    for (domain, krate) in found {
         let version = lock
             .as_deref()
             .and_then(|l| lock_version(l, krate))

@@ -7,5 +7,6 @@ pub mod domains;
 pub mod drift;
 pub mod gates;
 pub mod hook;
+pub mod journal;
 pub mod models;
 pub mod util;

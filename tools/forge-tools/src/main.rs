@@ -4,7 +4,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use forge_tools::{automerge, crate_check, diag, domains, drift, gates, hook, models, util};
+use forge_tools::{
+    automerge, crate_check, diag, domains, drift, gates, hook, journal, models, util,
+};
 
 #[derive(Parser)]
 #[command(
@@ -58,6 +60,24 @@ enum Cmd {
         #[command(subcommand)]
         command: ModelsCmd,
     },
+    /// Self-improvement journal.
+    Journal {
+        #[command(subcommand)]
+        command: JournalCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum JournalCmd {
+    /// Aggregate journal events by (event, key).
+    Summary {
+        /// Only events of the last this many days.
+        #[arg(long, default_value_t = 30)]
+        since: u64,
+        /// Print JSON instead of a Markdown table.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -95,7 +115,14 @@ fn run() -> Result<i32> {
         }
         Cmd::CrateCheck { name } => {
             let today = i64::try_from(util::unix_ts() / 86_400).unwrap_or(0);
-            let report = crate_check::check(&name, &crate_check::UreqClient, today);
+            let dir = std::env::current_dir().unwrap_or_default();
+            let report = crate_check::check_and_record(
+                &name,
+                &crate_check::UreqClient,
+                today,
+                &dir,
+                &journal::Journal::from_env(),
+            );
             print!("{}", report.text);
             Ok(report.verdict.exit_code())
         }
@@ -140,6 +167,16 @@ fn run() -> Result<i32> {
                 },
         } => {
             print!("{}", models::set(&plugin_root, strong)?);
+            Ok(0)
+        }
+        Cmd::Journal {
+            command: JournalCmd::Summary { since, json },
+        } => {
+            let j = journal::Journal::from_env();
+            let path = j.path().context(
+                "journal disabled: set CLAUDE_PLUGIN_DATA or FORGE_JOURNAL_PATH (and not FORGE_JOURNAL=0)",
+            )?;
+            print!("{}", journal::summary(path, since, util::unix_ts(), json));
             Ok(0)
         }
     }

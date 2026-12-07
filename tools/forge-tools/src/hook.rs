@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::{diag, gates, util};
+use crate::journal::{self, Journal};
+use crate::{diag, domains, gates, util};
 
 /// Budget for the post-edit check.
 const POST_EDIT_BUDGET: Duration = Duration::from_secs(120);
@@ -30,10 +31,16 @@ pub enum Event {
     PostEdit,
     Stop,
     PreEditManifest,
+    SubagentStop,
 }
 
 /// Handle `event` for hook `input` (raw stdin). Returns the stdout text (possibly empty).
 pub fn handle(event: Event, input: &str) -> Result<String> {
+    handle_with(event, input, &Journal::from_env())
+}
+
+/// [`handle`] recording journal events to `journal`. The journal never changes the output.
+pub fn handle_with(event: Event, input: &str, journal: &Journal) -> Result<String> {
     let input: Value = serde_json::from_str(input).unwrap_or(Value::Null);
     let cwd = input["cwd"]
         .as_str()
@@ -44,9 +51,13 @@ pub fn handle(event: Event, input: &str) -> Result<String> {
         return Ok(String::new());
     };
     let out = match event {
-        Event::PostEdit => post_edit(&root, &cwd, &input)?,
-        Event::Stop => stop(&root, &input)?,
-        Event::PreEditManifest => pre_edit_manifest(&cwd, &input),
+        Event::PostEdit => post_edit(&root, &cwd, &input, journal)?,
+        Event::Stop => stop(&root, &input, journal)?,
+        Event::PreEditManifest => pre_edit_manifest(&root, &cwd, &input, journal),
+        Event::SubagentStop => {
+            subagent_stop(&root, &input, journal);
+            None
+        }
     };
     Ok(out.map(|v| format!("{v}\n")).unwrap_or_default())
 }
@@ -60,7 +71,7 @@ fn resolve(cwd: &Path, file: &str) -> PathBuf {
     }
 }
 
-fn post_edit(root: &Path, cwd: &Path, input: &Value) -> Result<Option<Value>> {
+fn post_edit(root: &Path, cwd: &Path, input: &Value, journal: &Journal) -> Result<Option<Value>> {
     let Some(file) = input["tool_input"]["file_path"].as_str() else {
         return Ok(None);
     };
@@ -114,6 +125,8 @@ fn post_edit(root: &Path, cwd: &Path, input: &Value) -> Result<Option<Value>> {
     if summary.errors == 0 && status.success() {
         return Ok(None);
     }
+    let (codes, _) = journal::codes_and_lints(&output);
+    journal.record(root, "edit_check_fail", json!({ "codes": codes }));
     Ok(Some(json!({ "decision": "block", "reason": summary.text })))
 }
 
@@ -139,7 +152,29 @@ fn changed_since(root: &Path, head: &str) -> bool {
         .any(|f| f.ends_with(".rs") || f.ends_with("Cargo.toml") || f.ends_with("Cargo.lock"))
 }
 
-fn stop(root: &Path, input: &Value) -> Result<Option<Value>> {
+/// Record the project's domains once per session.
+fn journal_domains(root: &Path, session: &str, journal: &Journal) {
+    if journal.path().is_none() {
+        return;
+    }
+    let mut state = util::load_state(root);
+    if state["journal_domains"][session] == true {
+        return;
+    }
+    let Ok(names) = domains::names(root) else {
+        return;
+    };
+    journal.record(root, "domains", json!({ "domains": names }));
+    if !state["journal_domains"].is_object() {
+        state["journal_domains"] = json!({});
+    }
+    state["journal_domains"][session] = json!(true);
+    let _ = util::save_state(root, &state);
+}
+
+fn stop(root: &Path, input: &Value, journal: &Journal) -> Result<Option<Value>> {
+    let session = input["session_id"].as_str().unwrap_or("default").to_owned();
+    journal_domains(root, &session, journal);
     let state = util::load_state(root);
     // Only a green `full` run vouches for the tests; `fast` or all-SKIPPED `deps` do not.
     let last_green = (state["last_green"]["level"] == "full")
@@ -153,12 +188,25 @@ fn stop(root: &Path, input: &Value) -> Result<Option<Value>> {
         return Ok(None);
     }
     let report = gates::run(gates::Level::Full, root)?;
-    let session = input["session_id"].as_str().unwrap_or("default").to_owned();
     let mut state = util::load_state(root);
     let count = state["stop_blocks"][&session].as_u64().unwrap_or(0);
+    let failed: Vec<&str> = report
+        .results
+        .iter()
+        .filter(|(_, o)| *o == gates::Outcome::Fail)
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if let Some(gate) = failed.first() {
+        journal.record(
+            root,
+            "gate_fail",
+            json!({ "gate": gate, "codes": report.codes, "lints": report.lints }),
+        );
+    }
     let (count, out) = if report.exit_code == 0 {
         (0, None)
     } else if count >= MAX_STOP_BLOCKS {
+        journal.record(root, "stop_loop_guard", json!({ "gates": failed }));
         (
             0,
             Some(json!({
@@ -307,7 +355,52 @@ fn has_allow_git(text: &str, name: &str) -> bool {
     })
 }
 
-fn pre_edit_manifest(cwd: &Path, input: &Value) -> Option<Value> {
+/// Record a SubagentStop of the compile-fixer whose last message reports `UNRESOLVED`.
+fn subagent_stop(root: &Path, input: &Value, journal: &Journal) {
+    let agent = input["agent_type"].as_str().unwrap_or_default();
+    if agent != "compile-fixer" && !agent.ends_with(":compile-fixer") {
+        return;
+    }
+    let message = input["last_assistant_message"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            input["agent_transcript_path"]
+                .as_str()
+                .and_then(last_assistant_text)
+        })
+        .unwrap_or_default();
+    if message.contains("UNRESOLVED") {
+        journal.record(
+            root,
+            "fixer_unresolved",
+            json!({ "codes": journal::codes_in_text(&message) }),
+        );
+    }
+}
+
+/// Text of the last assistant message in a transcript JSONL file.
+fn last_assistant_text(path: &str) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    text.lines().rev().find_map(|line| {
+        let v: Value = serde_json::from_str(line).ok()?;
+        if v["type"] != "assistant" {
+            return None;
+        }
+        let content = &v["message"]["content"];
+        if let Some(s) = content.as_str() {
+            return Some(s.to_owned());
+        }
+        let parts: Vec<&str> = content
+            .as_array()?
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    })
+}
+
+fn pre_edit_manifest(root: &Path, cwd: &Path, input: &Value, journal: &Journal) -> Option<Value> {
     let file = input["tool_input"]["file_path"].as_str()?;
     let path = resolve(cwd, file);
     if path.file_name().is_none_or(|n| n != "Cargo.toml") {
@@ -325,6 +418,18 @@ fn pre_edit_manifest(cwd: &Path, input: &Value) -> Option<Value> {
         if dep.git && has_allow_git(&after_text, &dep.name) {
             continue;
         }
+        let reason = if dep.git {
+            "git_dependency"
+        } else if before.contains_key(&key) {
+            "version_change"
+        } else {
+            "new_dependency"
+        };
+        journal.record(
+            root,
+            "manifest_block",
+            json!({ "crate": dep.name, "reason": reason }),
+        );
         return Some(json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

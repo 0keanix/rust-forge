@@ -155,3 +155,24 @@ pub fn check(name: &str, client: &dyn HttpClient, today: i64) -> Report {
     }
     Report { verdict, text }
 }
+
+/// [`check`], then record the verdict in `journal` for the cargo project containing `dir` (if any).
+pub fn check_and_record(
+    name: &str,
+    client: &dyn HttpClient,
+    today: i64,
+    dir: &std::path::Path,
+    journal: &crate::journal::Journal,
+) -> Report {
+    let report = check(name, client, today);
+    if journal.path().is_some()
+        && let Some(root) = crate::util::workspace_root(dir)
+    {
+        journal.record(
+            &root,
+            "crate_check",
+            serde_json::json!({ "crate": name, "verdict": report.verdict.as_str() }),
+        );
+    }
+    report
+}

@@ -45,9 +45,10 @@ Optional, used by the gates; a missing tool makes its gate `SKIPPED`, never pass
 - Hooks (`hooks/hooks.json`): PreToolUse on Edit|Write → `forge-tools hook pre-edit-manifest` (blocks hand-added
   registry and git dependencies and version changes in `Cargo.toml`; `path` and `workspace = true` pass); PostToolUse on Edit|Write|MultiEdit →
   `forge-tools hook post-edit` (rustfmt and `cargo check` after `.rs` edits); Stop → `forge-tools hook stop`
-  (`gates full` when Rust sources or manifests changed). Written against the Claude Code hooks reference
+  (`gates full` when Rust sources or manifests changed); SubagentStop → `forge-tools hook subagent-stop` (journal
+  only, see "Self-improvement"). Written against the Claude Code hooks reference
   (https://code.claude.com/docs/en/hooks) as read on 2026-11-04.
-- Commands: `/rust-forge:gates [fast|full|deps|unsafe]`, `/rust-forge:status`.
+- Commands: `/rust-forge:gates [fast|full|deps|unsafe]`, `/rust-forge:status`, `/rust-forge:retro`.
 - Agents: crate-architect, implementer, compile-fixer, test-author, reviewer, unsafe-auditor, deps-guardian.
 - Skill: `rust-forge` with references on error codes, LLM antipatterns, workspace layout, testing and crate policy.
 
@@ -219,3 +220,42 @@ showed two things that keep any skill change from passing today:
 - Trigger scores at 3 runs are noisy: `trigger-rust-positive-1` went from 1 to 0.33 between base and head with no
   related change, which moved the mean by more than `FORGE_GATE_TOLERANCE`. The gate now runs trigger cases 5 times
   (`FORGE_GATE_TRIGGER_RUNS`), which raises the cost of a gate like this one to about $10.
+
+## Self-improvement
+
+While the plugin works in your Rust projects, `forge-tools` appends structured signals to a journal, and
+`/rust-forge:retro` turns signals that repeat across projects into small, eval-proven fixes to skill and agent text,
+delivered as `forge-auto:retro` pull requests.
+
+What it records, one JSON line per event with `v`, `ts` (UTC), `project` (a random id stored in
+`target/forge/project-id` of each project) and `event`:
+
+| event | written by | fields |
+|---|---|---|
+| `edit_check_fail` | post-edit hook | `codes` |
+| `gate_fail` | stop hook | `gate`, `codes`, `lints` |
+| `stop_loop_guard` | stop hook | `gates` |
+| `manifest_block` | pre-edit-manifest hook | `crate`, `reason` |
+| `crate_check` | `forge-tools crate-check` | `crate`, `verdict` |
+| `fixer_unresolved` | subagent-stop hook (compile-fixer returned `UNRESOLVED`) | `codes` |
+| `domains` | stop hook, once per session | `domains` |
+
+`codes` are only error codes (`E0308`), `lints` only `clippy::<name>`, `crate` only valid crate names. It never
+records messages, file paths, source code or prompts. Journal writes never change a hook's decision or output, and
+a failed write is ignored.
+
+Where it lives: `$CLAUDE_PLUGIN_DATA/journal.jsonl` (the plugin's data directory, kept across plugin updates);
+`FORGE_JOURNAL_PATH` overrides it. At 5 MB the file is renamed to `journal.1.jsonl` (replacing an older one) and a
+new one starts.
+
+Turn it off: set `FORGE_JOURNAL=0`. Nothing is written either when neither `CLAUDE_PLUGIN_DATA` nor
+`FORGE_JOURNAL_PATH` is set.
+
+Inspect it: `forge-tools journal summary [--since <days>] [--json]` (default 30 days) aggregates counts, distinct
+projects, first and last seen per event and code, lint, gate or crate.
+
+Run retro: in a checkout of this repository on `main`, with `forge-tools` on `PATH` and the journal reachable, run
+`/rust-forge:retro`. It picks patterns with count ≥ 3 seen in ≥ 2 projects, writes a reproducing case
+`evals/retro-<date>-<slug>/`, edits only `skills/` or `agents/`, runs `scripts/forge-gate.sh main HEAD retro`
+(about $10 per run, see "Automation") and opens the PR. Only event, key, count and project counts from the journal
+appear in that PR.

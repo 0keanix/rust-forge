@@ -34,6 +34,17 @@
           }
         ]
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v forge-tools >/dev/null 2>&1 || exit 0; forge-tools hook subagent-stop",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
