@@ -116,3 +116,50 @@ fn publish_squashes_with_forge_auto_subject_and_merge_window() {
         assert!(text.contains("--add-label needs-review"), "{name}");
     }
 }
+
+#[test]
+fn forge_auto_gate_requires_same_repository_and_a_forge_auto_label() {
+    let (_, doc) = load("forge-auto.yml");
+    let condition: Vec<&str> = doc["jobs"]["gate"]["if"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        condition.join(" "),
+        "github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && \
+         (contains(github.event.pull_request.labels.*.name, 'forge-auto:retro') || \
+         contains(github.event.pull_request.labels.*.name, 'forge-auto:drift'))"
+    );
+}
+
+#[test]
+fn drift_claude_step_has_a_timeout() {
+    let (_, doc) = load("drift.yml");
+    let claude: Vec<&Yaml> = doc["jobs"]["change"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter(|s| s["run"].as_str().is_some_and(|r| r.contains("claude -p")))
+        .collect();
+    assert_eq!(claude.len(), 1);
+    assert!(claude[0]["timeout-minutes"].as_i64().is_some_and(|m| m > 0));
+}
+
+#[test]
+fn drift_runs_once_a_week() {
+    let (_, doc) = load("drift.yml");
+    let schedule = doc["on"]["schedule"].as_vec().unwrap();
+    assert_eq!(schedule.len(), 1);
+    // minute hour day-of-month month day-of-week: one fixed time on one weekday.
+    let cron: Vec<&str> = schedule[0]["cron"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(cron.len(), 5, "{cron:?}");
+    assert!(cron[0].parse::<u8>().is_ok_and(|m| m < 60), "{cron:?}");
+    assert!(cron[1].parse::<u8>().is_ok_and(|h| h < 24), "{cron:?}");
+    assert_eq!(cron[2..4], ["*", "*"], "{cron:?}");
+    assert!(cron[4].parse::<u8>().is_ok_and(|d| d <= 7), "{cron:?}");
+}

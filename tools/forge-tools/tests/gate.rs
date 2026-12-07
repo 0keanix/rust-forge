@@ -35,6 +35,9 @@ exit $code
 const STUB_OK: &str =
     "#!/usr/bin/env bash\nif [ \"$1\" = \"--print\" ]; then echo /nonexistent; fi\nexit 0\n";
 
+/// `cargo` that fails the subcommand named in the file `$STUB_LOG.cargo-fail`, when that file exists.
+const STUB_CARGO: &str = "#!/usr/bin/env bash\nif [ \"$1\" = \"$(cat \"$STUB_LOG.cargo-fail\" 2>/dev/null)\" ]; then exit 1; fi\nexit 0\n";
+
 const STUB_PATH_FORGE_TOOLS: &str = "#!/usr/bin/env bash\necho used >> \"$STUB_LOG.path-forge-tools\"\necho 'VIOLATION: stub'\nexit 1\n";
 
 fn git(dir: &Path, args: &[&str]) {
@@ -101,7 +104,7 @@ impl Fixture {
 
         let stubs = tmp.path().join("stubs");
         exe(&stubs.join("claude"), STUB_CLAUDE);
-        exe(&stubs.join("cargo"), STUB_OK);
+        exe(&stubs.join("cargo"), STUB_CARGO);
         exe(&stubs.join("rustc"), STUB_OK);
         exe(&stubs.join("forge-tools"), STUB_PATH_FORGE_TOOLS);
         write(&tmp.path().join("scores"), "");
@@ -189,6 +192,20 @@ impl Fixture {
             "---\nname: implementer\nmodel: sonnet\n---\nImplement carefully.\n",
         );
     }
+
+    fn retro_forge_skill_change(&self) {
+        let p = self.repo();
+        write(&p.join("evals/core-gap/prompt.md"), "New gap.\n");
+        write(
+            &p.join("skills/rust-forge/SKILL.md"),
+            "---\nname: rust-forge\n---\nLoop carefully.\n",
+        );
+    }
+
+    /// Make the stub `cargo` fail the given subcommand (`fmt`, `clippy` or `test`).
+    fn cargo_fails(&self, subcommand: &str) {
+        write(&self.tmp.path().join("log.cargo-fail"), subcommand);
+    }
 }
 
 fn commit(p: &Path) {
@@ -262,6 +279,46 @@ fn agents_change_selects_core_cases_only() {
             "head core-new-dependency",
         ])
     );
+}
+
+#[test]
+fn forge_skill_change_selects_core_and_trigger_cases() {
+    let f = Fixture::new();
+    f.retro_forge_skill_change();
+    f.scores("base core-gap 0.2\n");
+    let (code, out) = f.gate("retro", true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        f.log(),
+        lines(&[
+            "base core-gap",
+            "head core-gap",
+            "base core-borrow-fix",
+            "head core-borrow-fix",
+            "base core-new-dependency",
+            "head core-new-dependency",
+            "base trigger-rust-negative-1",
+            "head trigger-rust-negative-1",
+            "base trigger-rust-positive-1",
+            "head trigger-rust-positive-1",
+        ])
+    );
+}
+
+#[test]
+fn failed_cargo_gate_stops_before_eval() {
+    for subcommand in ["fmt", "clippy", "test"] {
+        let f = Fixture::new();
+        f.drift_change();
+        f.cargo_fails(subcommand);
+        let (code, out) = f.gate("drift", true);
+        assert_eq!(code, 1, "{subcommand}: {out}");
+        assert!(
+            out.contains(&format!("not eligible: cargo {subcommand} ")),
+            "{subcommand}: {out}"
+        );
+        assert!(f.log().is_empty(), "{subcommand}: {:?}", f.log());
+    }
 }
 
 #[test]

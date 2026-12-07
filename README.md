@@ -190,7 +190,7 @@ Secrets and variables (repository settings):
 
 | Name | Kind | Use |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | secret | Claude credential for headless Claude Code and `claude plugin eval` |
+| `ANTHROPIC_API_KEY` | secret | Claude credential for headless Claude Code and `claude plugin eval`. Create it with a spend limit set in the Console: the drift agent holds this key while it reads changelogs and migration guides written by others, and the limit caps what a hijacked run can spend |
 | `FORGE_AUTOMERGE` | variable | `on` enables automerge; anything else disables it |
 | `FORGE_EVAL_MODEL` | variable, optional | model for eval runs (default `claude-opus-5-5`, as the local measurements) |
 | `FORGE_EVAL_JUDGE_MODEL` | variable, optional | judge model for eval runs |
