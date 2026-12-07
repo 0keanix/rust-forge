@@ -56,7 +56,7 @@ jobs:
         env:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          if echo "$LABELS" | grep -q '"forge-auto:drift"'; then
+          if grep -q '"forge-auto:drift"' <<< "$LABELS"; then
             echo "kind=drift" >> "$GITHUB_OUTPUT"
           else
             echo "kind=retro" >> "$GITHUB_OUTPUT"
