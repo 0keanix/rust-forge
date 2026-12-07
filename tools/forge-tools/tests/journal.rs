@@ -303,15 +303,20 @@ fn stop_records_detected_domains() {
     );
     write(&dir.path().join("src/main.rs"), "fn main() {}\n");
     let j = dir.path().join("journal.jsonl");
-    run(
-        &["hook", "stop"],
-        dir.path(),
-        &stop_input(dir.path(), "s9"),
-        &Loc::Path(&j),
-    );
+    // Two stops in one session: `domains` is written once per session (PRD 10 §2).
+    for _ in 0..2 {
+        run(
+            &["hook", "stop"],
+            dir.path(),
+            &stop_input(dir.path(), "s9"),
+            &Loc::Path(&j),
+        );
+    }
     let got = lines(&j);
     assert_eq!(got[0]["event"], "domains");
     assert_eq!(got[0]["domains"], json!(["cli"]));
+    let domains = got.iter().filter(|l| l["event"] == "domains").count();
+    assert_eq!(domains, 1, "{got:?}");
 }
 
 struct Fake(u16, String);
