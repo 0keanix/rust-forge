@@ -80,6 +80,58 @@ fn stop_runs_full_gates_after_only_a_fast_green() {
     assert!(v["reason"].as_str().unwrap().contains("FAIL G3"), "{out}");
 }
 
+/// Outside a git repository "changed since the green HEAD" cannot be answered, so a recorded green run is not
+/// trusted: the gates run and the hook answers exactly as it does with no recorded run.
+#[test]
+fn stop_outside_git_repository_runs_gates_despite_green_state() {
+    let dir = TempDir::new("v-stop-nogit");
+    write_crate(dir.path(), FAILING_TEST_LIB);
+    write(&dir.path().join("Cargo.lock"), LOCK);
+    let inside = Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !inside.status.success(),
+        "the temp dir is inside a git repository"
+    );
+
+    let reason = |dir: &Path| {
+        let input = json!({ "session_id": "v", "cwd": dir, "hook_event_name": "Stop" });
+        let out = run(&["hook", "stop"], dir, &input.to_string());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+        assert_eq!(v["decision"], "block", "{v}");
+        // Gate verdict lines only: the cargo output under them carries timings and run ids.
+        let verdicts: Vec<String> = v["reason"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .filter(|l| {
+                ["PASS ", "FAIL ", "SKIPPED "]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+            })
+            .map(str::to_owned)
+            .collect();
+        verdicts
+    };
+    let without_state = reason(dir.path());
+    assert!(
+        without_state.iter().any(|l| l.starts_with("FAIL G3")),
+        "{without_state:?}"
+    );
+    set_last_green(
+        dir.path(),
+        "full",
+        "0123456789abcdef0123456789abcdef01234567",
+    );
+    assert_eq!(reason(dir.path()), without_state);
+}
+
 #[test]
 fn post_edit_runs_rustfmt_and_ignores_non_rust_files() {
     let dir = TempDir::new("v-post-edit");

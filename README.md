@@ -42,7 +42,7 @@ Optional, used by the gates; a missing tool makes its gate `SKIPPED`, never pass
 
 ## Components
 
-- Hooks (`hooks/hooks.json`): PreToolUse on Edit|Write → `forge-tools hook pre-edit-manifest` (blocks hand-added
+- Hooks (`hooks/hooks.json`): PreToolUse on Edit|Write|MultiEdit → `forge-tools hook pre-edit-manifest` (blocks hand-added
   registry and git dependencies and version changes in `Cargo.toml`; `path` and `workspace = true` pass); PostToolUse on Edit|Write|MultiEdit →
   `forge-tools hook post-edit` (rustfmt and `cargo check` after `.rs` edits); Stop → `forge-tools hook stop`
   (`gates full` when Rust sources or manifests changed); SubagentStop → `forge-tools hook subagent-stop` (journal

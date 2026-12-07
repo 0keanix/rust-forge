@@ -106,9 +106,18 @@ fn unknown(name: &str, why: &str) -> Report {
     }
 }
 
+/// Base URL of the crates.io API. `FORGE_CRATES_IO_URL` replaces it, for a mirror or for recorded responses in
+/// tests.
+fn base_url() -> String {
+    std::env::var("FORGE_CRATES_IO_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "https://crates.io".to_owned())
+}
+
 /// Check `name` using `client`; `today` is days since the Unix epoch.
 pub fn check(name: &str, client: &dyn HttpClient, today: i64) -> Report {
-    let url = format!("https://crates.io/api/v1/crates/{name}");
+    let url = format!("{}/api/v1/crates/{name}", base_url());
     let resp = match client.get(&url) {
         Ok(r) => r,
         Err(e) => return unknown(name, &format!("network error: {e}")),

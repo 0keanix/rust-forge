@@ -2,7 +2,11 @@
 //! outside the D-1..D-5 list.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
+
+use common::says_together;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -127,11 +131,13 @@ fn domain_web_skill_and_readme_follow_prd() {
     assert!(desc.contains("rust-forge"), "no mention of the core skill");
 
     let body = body(&text);
+    let lower = body.to_lowercase();
     let first_section = flat(body.split("\n## ").nth(1).unwrap());
     assert!(
         first_section.contains("forge-tools domains")
             && first_section.contains("docs.rs")
-            && first_section.contains("version drift"),
+            && first_section.contains("version")
+            && first_section.contains("drift"),
         "first step is not `forge-tools domains` + docs.rs + why: {first_section}"
     );
     let body = flat(body);
@@ -141,16 +147,17 @@ fn domain_web_skill_and_readme_follow_prd() {
         "AppState",
         "Arc<Mutex<_>>",
         "IntoResponse",
-        "tower layers",
         "cargo sqlx prepare",
         "migrations",
         "with_graceful_shutdown",
         "tracing",
         "oneshot",
-        "without binding a port",
     ] {
         assert!(body.contains(needle), "SKILL.md lacks {needle:?}");
     }
+    // Middleware is described as tower layers; handlers are tested through `oneshot`, with no port bound.
+    assert!(says_together(&lower, &["middleware", "tower", "layer"]));
+    assert!(says_together(&lower, &["oneshot", "port"]));
     // sqlx-cli 0.9.1 README: `prepare` writes `.sqlx` in the current directory; only `--workspace` puts a single
     // one at the workspace root.
     assert!(

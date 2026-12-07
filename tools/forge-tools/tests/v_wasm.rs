@@ -2,7 +2,11 @@
 //! outside the D-1..D-5 list, and API facts checked against the crate sources.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
+
+use common::{chunks, clauses, says_together};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -183,7 +187,10 @@ fn domain_wasm_skill_and_readme_follow_prd() {
     }
     // getrandom 0.4.3 src/backends.rs: the `wasm_js` feature alone selects the backend; no cfg flag.
     assert!(says_together(&text, &["getrandom", "wasm_js", "feature"]));
-    assert!(!body.contains("getrandom_backend"));
+    assert!(
+        !requires_getrandom_cfg(&text),
+        "SKILL.md requires the `getrandom_backend` cfg flag, which getrandom 0.4 does not use"
+    );
     assert!(!body.contains("plus the backend selection"));
     for bad in ["TODO", "TBD", "[insert"] {
         assert!(!text.contains(bad), "SKILL.md contains {bad}");
@@ -200,31 +207,29 @@ fn domain_wasm_skill_and_readme_follow_prd() {
     );
 }
 
-/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
-fn chunks(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !t.is_empty() {
-            if !cur.is_empty() {
-                cur.push(' ');
-            }
-            cur.push_str(t);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+/// True when `text` tells the reader to pass `--cfg getrandom_backend=...`. getrandom 0.4 selects the backend by
+/// the `wasm_js` feature alone; naming the flag as what older versions needed, or as not needed, is fine.
+fn requires_getrandom_cfg(text: &str) -> bool {
+    clauses(text).iter().any(|c| {
+        c.contains("getrandom_backend=")
+            && !["older", "0.3", "not need", "no longer", "not required"]
+                .iter()
+                .any(|w| c.contains(w))
+    })
 }
 
-/// True when one bullet or paragraph of `text` names every term in `all`.
-fn says_together(text: &str, all: &[&str]) -> bool {
-    chunks(text)
-        .iter()
-        .any(|c| all.iter().all(|t| c.contains(t)))
+#[test]
+fn getrandom_cfg_check_flags_the_instruction_not_the_mention() {
+    for wrong in [
+        "- Enable `wasm_js` and set `RUSTFLAGS='--cfg getrandom_backend=\"wasm_js\"'`.",
+        "- For getrandom 0.4 pass `--cfg getrandom_backend=\"wasm_js\"`; older versions use other names.",
+    ] {
+        assert!(requires_getrandom_cfg(wrong), "{wrong}");
+    }
+    for fine in [
+        "- getrandom 0.4 needs the `wasm_js` feature alone; no `getrandom_backend` cfg flag.",
+        "- getrandom 0.3 also needed `--cfg getrandom_backend=\"wasm_js\"`; 0.4 takes the feature alone.",
+    ] {
+        assert!(!requires_getrandom_cfg(fine), "{fine}");
+    }
 }

@@ -2,7 +2,11 @@
 //! outside the D-1..D-6 list.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
+
+use common::{chunks, says_together};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -176,8 +180,9 @@ fn domain_game_skill_and_readme_follow_prd() {
 
     // The reference is named with the condition for reading it and covers the four PRD topics.
     assert!(
-        body.lines()
-            .any(|l| l.contains("references/bevy-testing.md") && l.contains("test")),
+        chunks(body)
+            .iter()
+            .any(|c| names_reference_with_condition(c)),
         "SKILL.md does not name references/bevy-testing.md with a reading condition"
     );
     let reference = read("skills/rust-domain-game/references/bevy-testing.md");
@@ -207,31 +212,28 @@ fn domain_game_skill_and_readme_follow_prd() {
     );
 }
 
-/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
-fn chunks(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !t.is_empty() {
-            if !cur.is_empty() {
-                cur.push(' ');
-            }
-            cur.push_str(t);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+/// True when `chunk` names `references/bevy-testing.md` together with the condition for reading it. The file name
+/// does not count as the condition.
+fn names_reference_with_condition(chunk: &str) -> bool {
+    const REFERENCE: &str = "references/bevy-testing.md";
+    let rest = chunk.replace(REFERENCE, "").to_lowercase();
+    chunk.contains(REFERENCE)
+        && rest.contains("test")
+        && ["before", "when", "if "].iter().any(|w| rest.contains(w))
 }
 
-/// True when one bullet or paragraph of `text` names every term in `all`.
-fn says_together(text: &str, all: &[&str]) -> bool {
-    chunks(text)
-        .iter()
-        .any(|c| all.iter().all(|t| c.contains(t)))
+#[test]
+fn reference_condition_is_not_satisfied_by_the_file_name() {
+    for bare in [
+        "See `references/bevy-testing.md`.",
+        "`references/bevy-testing.md` covers the headless `App` and stepping time.",
+    ] {
+        assert!(!names_reference_with_condition(bare), "{bare}");
+    }
+    for conditional in [
+        "Read `references/bevy-testing.md` before writing or changing any Bevy test: it covers the headless `App`.",
+        "When a task touches tests, open `references/bevy-testing.md` first.",
+    ] {
+        assert!(names_reference_with_condition(conditional), "{conditional}");
+    }
 }

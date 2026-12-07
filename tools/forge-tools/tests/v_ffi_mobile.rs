@@ -2,7 +2,11 @@
 //! outside the D-1..D-5 list.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
+
+use common::says_together;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -163,33 +167,4 @@ fn domain_ffi_mobile_skill_and_readme_follow_prd() {
                 && l.contains('$')),
         "README Evals has no domain-ffi-mobile row with score and cost"
     );
-}
-
-/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
-fn chunks(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !t.is_empty() {
-            if !cur.is_empty() {
-                cur.push(' ');
-            }
-            cur.push_str(t);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-/// True when one bullet or paragraph of `text` names every term in `all`.
-fn says_together(text: &str, all: &[&str]) -> bool {
-    chunks(text)
-        .iter()
-        .any(|c| all.iter().all(|t| c.contains(t)))
 }

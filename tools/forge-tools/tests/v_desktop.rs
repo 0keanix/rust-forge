@@ -2,7 +2,11 @@
 //! outside the D-1..D-5 list.
 #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
+
+use common::{chunks, clauses, says_together};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -193,10 +197,7 @@ fn domain_desktop_skill_and_readme_follow_prd() {
         "SKILL.md does not say a second `invoke_handler` call replaces the first"
     );
     assert!(
-        !chunks(&text).iter().any(|c| c.contains("invoke_handler")
-            && ["merge", "combine", "accumulate", "append"]
-                .iter()
-                .any(|w| c.contains(w))),
+        !says_invoke_handler_calls_add_up(&text),
         "SKILL.md says several `invoke_handler` calls add up"
     );
     // tauri-macros 2.7.6: the default argument case is camelCase.
@@ -217,31 +218,39 @@ fn domain_desktop_skill_and_readme_follow_prd() {
     );
 }
 
-/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
-fn chunks(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !t.is_empty() {
-            if !cur.is_empty() {
-                cur.push(' ');
-            }
-            cur.push_str(t);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+/// True when `text` claims that a second `invoke_handler` call adds to the first (tauri 2.12.7 replaces it).
+/// Saying that the calls do not add up, or using these words about something else, is fine.
+fn says_invoke_handler_calls_add_up(text: &str) -> bool {
+    const ADD_UP: [&str; 6] = [
+        "merge",
+        "combine",
+        "accumulate",
+        "append",
+        "adds to",
+        "add to",
+    ];
+    const NEGATION: [&str; 6] = [" not ", "n't", "never", " no ", "instead of", "rather than"];
+    clauses(text).iter().any(|c| {
+        c.contains("invoke_handler")
+            && ADD_UP.iter().any(|w| c.contains(w))
+            && !NEGATION.iter().any(|w| c.contains(w))
+    })
 }
 
-/// True when one bullet or paragraph of `text` names every term in `all`.
-fn says_together(text: &str, all: &[&str]) -> bool {
-    chunks(text)
-        .iter()
-        .any(|c| all.iter().all(|t| c.contains(t)))
+#[test]
+fn invoke_handler_check_flags_the_wrong_claim_not_the_words() {
+    for wrong in [
+        "- Each `invoke_handler` call appends its commands to the earlier ones.",
+        "- Several `invoke_handler` calls merge their command lists.",
+        "- A second `invoke_handler` call adds to the first.",
+    ] {
+        assert!(says_invoke_handler_calls_add_up(wrong), "{wrong}");
+    }
+    for fine in [
+        "- A second `invoke_handler` call replaces the first; the lists do not merge.",
+        "- A second `invoke_handler` call does not append to the first.",
+        "- `invoke_handler` takes one list. To combine commands from several modules, name them all in it.",
+    ] {
+        assert!(!says_invoke_handler_calls_add_up(fine), "{fine}");
+    }
 }

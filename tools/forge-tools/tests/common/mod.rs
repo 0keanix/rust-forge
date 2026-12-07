@@ -95,3 +95,41 @@ pub fn run_env(args: &[&str], cwd: &Path, stdin: &str, env: &[(&str, &str)]) -> 
 pub fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+pub fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+pub fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
+}
+
+/// Sentences and `;`-separated clauses of every bullet and paragraph of `text`.
+pub fn clauses(text: &str) -> Vec<String> {
+    chunks(text)
+        .iter()
+        .flat_map(|c| c.split(". ").flat_map(|s| s.split("; ")))
+        .map(str::to_owned)
+        .collect()
+}

@@ -114,6 +114,34 @@ fn manifest_blocks_write_with_new_dependency() {
     assert_denied(hook("pre-edit-manifest", dir.path(), &input), "rstest");
 }
 
+/// A manifest edit through MultiEdit is guarded like Edit: `hooks.json` routes it to the hook and the hook denies it.
+#[test]
+fn manifest_blocks_multiedit_with_new_dependency() {
+    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks/hooks.json");
+    let hooks: Value = serde_json::from_str(&std::fs::read_to_string(hooks).unwrap()).unwrap();
+    let matcher = hooks["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
+    assert!(
+        matcher.split('|').any(|tool| tool == "MultiEdit"),
+        "PreToolUse matcher {matcher} lets MultiEdit bypass pre-edit-manifest"
+    );
+
+    let dir = manifest_dir("pre-multi");
+    let input = json!({
+        "session_id": "s1",
+        "cwd": dir.path(),
+        "hook_event_name": "PreToolUse",
+        "tool_name": "MultiEdit",
+        "tool_input": {
+            "file_path": dir.path().join("Cargo.toml"),
+            "edits": [
+                { "old_string": "edition = \"2024\"", "new_string": "edition = \"2021\"" },
+                { "old_string": "anyhow = \"1\"\n", "new_string": "anyhow = \"1\"\nclap = \"4\"\n" }
+            ]
+        }
+    });
+    assert_denied(hook("pre-edit-manifest", dir.path(), &input), "clap");
+}
+
 #[test]
 fn manifest_allows_features_removal_and_other_edits() {
     let dir = manifest_dir("pre-allow");

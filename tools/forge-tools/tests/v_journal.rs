@@ -294,6 +294,55 @@ fn no_log_ts(out: &str) -> String {
     norm
 }
 
+/// §2 in nested layouts: a crate inside another crate that is not a workspace is its own project; a crate inside a
+/// workspace that does not list it has no project cargo can locate, so nothing is recorded. The verdict is the
+/// same in both.
+#[test]
+fn crate_check_in_nested_crates_records_for_the_inner_project_or_nothing() {
+    let inner_manifest = MANIFEST.replace("fixture", "inner");
+    let today = days_from_date("2026-11-04").unwrap();
+    for (tag, outer_head, recorded) in [
+        ("vj-nested-plain", "", true),
+        ("vj-nested-ws", "[workspace]\nmembers = [\".\"]\n\n", false),
+    ] {
+        let dir = TempDir::new(tag);
+        write(
+            &dir.path().join("Cargo.toml"),
+            &format!("{outer_head}{MANIFEST}"),
+        );
+        write(&dir.path().join("src/lib.rs"), "");
+        let inner = dir.path().join("inner");
+        write(&inner.join("Cargo.toml"), &inner_manifest);
+        write(&inner.join("src/lib.rs"), "");
+        let j = dir.path().join("journal.jsonl");
+        let journal = Journal::at(&j, journal::MAX_BYTES);
+        let report = check_and_record(
+            "serde",
+            &Fake(200, fixture("crates-io/serde.json")),
+            today,
+            &inner,
+            &journal,
+        );
+        assert_eq!(report.verdict.as_str(), "OK", "{tag}");
+        let rows = raw_lines(&j);
+        assert_eq!(rows.len(), usize::from(recorded), "{tag}: {rows:?}");
+        assert_eq!(
+            inner.join("target/forge/project-id").is_file(),
+            recorded,
+            "{tag}: the row belongs to the inner crate"
+        );
+        assert!(
+            !dir.path().join("target").exists(),
+            "{tag}: outer crate touched"
+        );
+        if recorded {
+            let id = std::fs::read_to_string(inner.join("target/forge/project-id")).unwrap();
+            assert_eq!(rows[0]["project"], id.trim(), "{tag}");
+            assert_eq!(rows[0]["verdict"], "OK", "{tag}");
+        }
+    }
+}
+
 /// §2: `crate_check` is recorded only inside a cargo project.
 #[test]
 fn crate_check_outside_cargo_project_writes_nothing() {

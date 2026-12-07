@@ -7,7 +7,7 @@ Target: docs/prd/99-final.md (re-check of 00-core-tools.md, 00-core.md, 09-autom
 |---|---|
 | fmt | PASS |
 | clippy -D warnings | PASS |
-| cargo test | PASS (166 passed, 0 failed, 0 ignored; 159 before this run) |
+| cargo test | PASS (173 passed, 0 failed, 0 ignored; 159 before this run, 166 after it, 173 after the owner-review fixes) |
 | install check | PASS: `cargo install --path tools/forge-tools --root target/forge-install`; `target/forge-install/bin/forge-tools --version` prints `forge-tools 0.1.0` |
 
 ## Acceptance criteria
@@ -44,6 +44,8 @@ Target: docs/prd/99-final.md (re-check of 00-core-tools.md, 00-core.md, 09-autom
 | 10-journal J-7 | `tests/journal.rs`: `retro_command_and_readme`; `tests/v_journal.rs`: `retro_names_candidate_failure_events` | PASS | re-run on the final tree; the tests named in `v-journal.md` still exist and pass |
 | 10-journal J-8 | `tests/journal.rs`: `retro_command_and_readme`; README.md "Self-improvement" read in full | PASS | re-run on the final tree; the tests named in `v-journal.md` still exist and pass |
 | 00-core-tools T-6 (owner-review gap) | tests/final_gaps.rs: `manifest_blocks_workspace_dependency_add_and_bump`, `manifest_blocks_build_dependency_add_and_bump` | PASS | block cases for `[workspace.dependencies]` and `[build-dependencies]` |
+| 00-core-tools T-4 (owner-review gap) | tests/crate_check.rs: `binary_exit_code_follows_verdict` | PASS | the built binary against recorded responses on a local port: exit 0 for OK and STALE, 1 for NOT_FOUND, 3 for HTTP 500 and for a closed port |
+| 00-core-tools T-6 (v-core risk) | tests/hook.rs: `manifest_blocks_multiedit_with_new_dependency` | PASS | `hooks.json` PreToolUse matches MultiEdit, and the hook denies a MultiEdit that adds a dependency |
 | 99 F-1 | tests/final.rs: `f1_one_domain_skill_per_mapped_domain` | PASS | |
 | 99 F-2 | tests/final.rs: `f2_eval_cases_cover_core_triggers_and_every_domain` | PASS | runs each `domain-<d>/scaffold.sh`, then `forge-tools domains` |
 | 99 F-3 | tests/final.rs: `f3_readme_lists_domain_skills_and_every_eval_case` | PASS | README "Evals" got rows for the 2 core and 5 trigger cases (scores pending) |
@@ -59,23 +61,29 @@ No skill or agent text was changed in this run; the per-domain API claims were c
 
 ## Fixes made
 - Exact-phrase checks in `tools/forge-tools/tests/v_*.rs` replaced (step 4). A local helper (`chunks`, `says_together`) checks that terms appear in one bullet or paragraph, so rewrapping or rewording keeps passing. Each replaced check and its replacement:
-  - `v_desktop.rs` "A second `invoke_handler` call replaces the first" -> a bullet naming `invoke_handler` and `generate_handler!` that says one list / replace; plus absence of any bullet saying `invoke_handler` calls merge, combine, accumulate or append.
+  - `v_desktop.rs` "A second `invoke_handler` call replaces the first" -> a bullet naming `invoke_handler` and `generate_handler!` that says one list / replace; plus absence of a clause claiming that `invoke_handler` calls add up; a negated clause, or these words about something else, is allowed (`invoke_handler_check_flags_the_wrong_claim_not_the_words`).
   - `v_desktop.rs` "camelCase by default" -> `camelCase` and "argument" in one bullet; absence of "snake_case by default".
   - `v_embedded.rs` "`platform-cortex-m` and `executor-thread`" -> both feature names, in one bullet; every mention of `arch-cortex-m` must call it older or 0.9 (regression).
   - `v_embedded.rs` "`rp2040` feature" -> `rp2040` and "feature" in one bullet.
   - `v_game.rs` "must not reach a release" -> in section 7, a bullet naming `dynamic_linking` and "release".
   - `v_game.rs` "one minor version at a time" -> "migration guide" and "minor" in one bullet.
-  - `v_game.rs` reference line "before writing" -> the line naming `references/bevy-testing.md` mentions tests.
+  - `v_game.rs` reference line "before writing" -> the bullet or paragraph naming `references/bevy-testing.md` gives a reading condition (before / when / if) and mentions tests; the file name itself does not count (`reference_condition_is_not_satisfied_by_the_file_name`).
   - `v_ml.rs` "Metal on Apple Silicon", "CPU fallback" -> "Metal" + "Apple Silicon" and "CPU" + "fall" in one bullet each.
   - `v_ml.rs` "burn's default features enable no backend" -> a bullet naming burn and defaults that says "no backend" or "explicit"; plus absence of the pre-64c8add text "The defaults build CPU only." (regression).
-  - `v_wasm.rs` "`wasm_js` crate feature alone" -> `getrandom`, `wasm_js` and "feature" in one bullet; absence of a `getrandom_backend` cfg flag; the regression absence check "plus the backend selection" is kept.
+  - `v_wasm.rs` "`wasm_js` crate feature alone" -> `getrandom`, `wasm_js` and "feature" in one bullet; no clause tells the reader to pass `--cfg getrandom_backend=...`, while naming the flag as not needed or as what older versions used is allowed (`getrandom_cfg_check_flags_the_instruction_not_the_mention`); the regression absence check "plus the backend selection" is kept.
   - `v_wasm.rs` `function_component` regression absence check kept, plus: every mention of `function_component` must call it older or an alias.
   - `v_ffi_mobile.rs` "own unit tests" -> "core crate" and "unit test" in one bullet.
-  - Kept as they are: API names, commands, versions, section headings, and the absence checks in `v_web.rs` (`.sqlx` at the workspace root) and `v_embedded.rs` (pre-0.10 spawn form).
+  - `v_web.rs` "tower layers", "without binding a port", "version drift" -> "middleware", "tower" and "layer" in one bullet or heading; `oneshot` and "port" in one bullet; "version" and "drift" in the first section.
+  - Kept as they are: API names, commands, versions, and the absence checks in `v_web.rs` (`.sqlx` at the workspace root) and `v_embedded.rs` (pre-0.10 spawn form).
+  - The helpers `chunks`, `says_together` and `clauses` live in `tests/common/mod.rs`.
 - New `tools/forge-tools/tests/final.rs`: F-1, F-2, F-3 and the step 6 skill-set checks.
 - New `tools/forge-tools/tests/final_gaps.rs`: the v-tools owner-review gap for `[workspace.dependencies]` and `[build-dependencies]` block cases.
 - README "Evals": rows for `core-borrow-fix`, `core-new-dependency` and the five trigger cases, marked pending (F-3).
 - No test was deleted or ignored.
+- After owner review (one commit on top of the stage run):
+  - `hooks/hooks.json`: the PreToolUse matcher is `Edit|Write|MultiEdit`, so a manifest edit through MultiEdit reaches `pre-edit-manifest` (the handler already applied MultiEdit edits).
+  - `forge-tools crate-check`: `FORGE_CRATES_IO_URL` replaces the `https://crates.io` base URL, which lets a test run the binary against recorded responses. `drift-check` builds its own URL and does not read the variable.
+  - New tests for risks listed in earlier reports; see "Remaining risks".
 
 ## Eval suite
 Not run in this stage (PRD 99 step 8): the full suite does not fit the implement time limit and is paid outside `--max-cost`. The owner runs it after acceptance and records scores, trigger hit rates and cost here and in README "Evals":
@@ -98,6 +106,17 @@ This run created no `target/plugin-eval/` or `target/forge/final-eval.json` outp
 8. Fable fallback: if Fable is not available, switch the strong tier to Opus with `forge-tools models set --strong opus --plugin-root <path to the installed plugin>`.
 
 ## Remaining risks
-- `crate-check` exit codes (v-tools owner-review gap 1) are still tested through the library only: the binary cannot read recorded responses, and adding that is a feature beyond this stage. `Verdict::exit_code` is asserted per verdict in `tests/crate_check.rs`; the step from verdict to process exit code in `main.rs` is untested.
+Risks from earlier reports that a test could cover, and what covers them now:
+
+| Risk | From | Covered by |
+|---|---|---|
+| A MultiEdit of `Cargo.toml` bypasses the PreToolUse dependency check | v-core | fixed in `hooks/hooks.json`; tests/hook.rs `manifest_blocks_multiedit_with_new_dependency` |
+| `crate-check` exit codes are tested through the library only | v-tools, owner-review gap 1 | tests/crate_check.rs `binary_exit_code_follows_verdict` (needs `FORGE_CRATES_IO_URL`) |
+| `pre-edit-manifest` block cases for `[workspace.dependencies]` and `[build-dependencies]` | v-tools, owner-review gap 2 | tests/final_gaps.rs, both tests |
+| The stop hook outside a git repository | v-tools | tests/validation.rs `stop_outside_git_repository_runs_gates_despite_green_state`: the gates run despite a recorded green run, the gate verdicts equal those with no recorded run, no panic |
+| `crate_check` journal rows in nested crates | v-journal | tests/v_journal.rs `crate_check_in_nested_crates_records_for_the_inner_project_or_nothing`: a crate inside a non-workspace crate is its own project; a crate that a parent workspace does not list records nothing; the verdict is the same |
+| `forge-gate.sh` step 2 with a failing cargo gate | v-automation | tests/gate.rs `failed_cargo_gate_stops_before_eval` |
+
+Still open:
 - Description overlap is checked by key-crate names only; whether a request fires the right skill is measured by the trigger cases the owner runs (`trigger-rust-positive-2` scored 0 before this stage).
-- The task asks to commit; the harness forbids commits in this session, so the changes are left uncommitted.
+- Risks in the earlier reports that no `cargo test` can cover stay as written there: advice quality and `llm` grader scores (paid eval runs), target builds for wasm32, thumbv6m, Android and iOS, GPU backends, workflows running on GitHub, and the post-edit 120 s budget (needs a deliberately slow build).
