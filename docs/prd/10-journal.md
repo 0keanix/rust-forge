@@ -54,9 +54,13 @@ Instructions for Claude, run in a checkout of this repository on `main`:
    `00-core.md` §7. Run it on the current plugin with `scripts/plugin-eval.sh . --case <name> --ablation none`. If it
    already passes, the gap is not reproducible: drop the pattern and say so.
 5. Make the smallest edit to skill or agent text that addresses the cause. Never edit tools, hooks, scripts, CI,
-   PRDs or existing graders: the gate rejects such changes; if the fix needs them, write a proposal to
+   PRDs or existing cases (`09-automation.md` §4: retro may only add new case directories): the gate rejects such
+   changes; if the fix needs them, write a proposal to
    `docs/prd/proposals/<slug>.md` instead and open a PR without a `forge-auto` label.
 6. Run `scripts/forge-gate.sh main HEAD retro` locally. If it fails, fix or drop the pattern.
+   A run costs about $10 (README "Automation"). If the only failures are cases that also fail on base (for example
+   a trigger case the final stage has not fixed yet), the change is not the cause: open the PR without a
+   `forge-auto` label and say so in its body, instead of dropping the pattern.
 7. Commit on branch `forge-auto/retro-<YYYYMMDD>`, push, and open a PR with label `forge-auto:retro` whose body has
    the journal evidence (event, key, count, projects; nothing else from the journal) and the gate summary.
 8. Report to the user: patterns found, cases written, PR link, patterns dropped and why.
