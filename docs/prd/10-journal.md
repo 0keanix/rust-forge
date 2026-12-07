@@ -23,15 +23,16 @@ agent text, delivered as pull requests.
 | `edit_check_fail` | post-edit | `codes` |
 | `gate_fail` | stop | `gate`, `codes`, `lints` |
 | `stop_loop_guard` | stop | `gates` |
-| `manifest_block` | pre-edit-manifest | `crate`, `reason` (`new_dependency`, `version_change`, `git_dependency`) |
-| `crate_check` | crate-check | `crate`, `verdict` |
+| `manifest_block` | pre-edit-manifest | `reason` (`new_dependency`, `version_change`, `git_dependency`); `crate` except for `git_dependency` |
+| `crate_check` | crate-check, inside a cargo project only (the event needs its `project` id) | `crate`, `verdict` |
 | `fixer_unresolved` | subagent-stop, when the compile-fixer's last message contains `UNRESOLVED` | `codes` |
-| `domains` | stop, once per session | `domains` |
+| `domains` | stop, once per session, only when at least one domain is detected | `domains` |
 
 - `codes` holds only strings matching `E[0-9]{4}`; `lints` only `clippy::[a-z0-9_]+`; `crate` only valid crate
   names. No messages, file paths, source code or prompts are ever written. The journal ends up summarised in pull
   requests of the plugin repository, so it must not carry anything from the projects it observed; and text from
-  those projects must never become plugin instructions.
+  those projects must never become plugin instructions. A git dependency's name is often an internal crate of the
+  observed project, so `git_dependency` blocks are recorded without it.
 - When the file exceeds 5 MB it is renamed to `journal.1.jsonl` (replacing an older one) and a new file starts.
   5 MB is months of normal use and keeps summary fast.
 - Journal writes never change a hook's decision or output, and a failed write is ignored.
@@ -39,15 +40,19 @@ agent text, delivered as pull requests.
 ## 3. `forge-tools journal summary [--since <days>] [--json]`
 
 Aggregates the journal (and `journal.1.jsonl` if present) over the last `--since` days (default 30): for each
-(event, key) where key is a code, lint, gate or crate: count, number of distinct projects, first and last seen.
+(event, key) where key is a code, lint, gate, domain, or crate (`<crate>:<verdict>` for `crate_check`, so a crate that
+checked OK is not counted with one that failed; `git_dependency` for a `manifest_block` without a crate): count,
+number of distinct projects, first and last seen. No row has an empty key.
 Sorted by distinct projects, then count. Markdown table by default; `--json` for scripts.
 
 ## 4. `/rust-forge:retro` (`commands/retro.md`)
 
 Instructions for Claude, run in a checkout of this repository on `main`:
 
-1. Run `forge-tools journal summary --json`. Candidate patterns: count ≥ 3 and seen in ≥ 2 projects. A one-off is
-   noise; two projects show the gap is in the plugin, not in one codebase.
+1. Run `forge-tools journal summary --json`. Candidate patterns: rows of failure events only (`edit_check_fail`,
+   `gate_fail`, `stop_loop_guard`, `manifest_block`, `fixer_unresolved`, and `crate_check` with a verdict other than
+   `OK`) with count ≥ 3 and seen in ≥ 2 projects. `domains` rows are context for reading the others, not patterns:
+   every session writes one. A one-off is noise; two projects show the gap is in the plugin, not in one codebase.
 2. Drop patterns already handled by an open `forge-auto:retro` PR or by an earlier retro case (see `evals/retro-*`).
 3. Take at most 3 patterns. For each, read the skill, reference or agent that should have prevented it.
 4. Write a new case `evals/retro-<YYYYMMDD>-<slug>/` that reproduces the pattern (scaffold plus graders), following
@@ -74,12 +79,18 @@ All verified by `cargo test --workspace`, offline, unless stated.
 - J-2 Each event in §2 is written by its source, tested by driving the hook or command with fixture input and
   `FORGE_JOURNAL_PATH` set.
 - J-3 Leak test: hook input and cargo output containing an absolute path, a source line and a message produce
-  journal lines that contain none of them; every line validates against the field allowlist in §2.
-- J-4 `FORGE_JOURNAL=0`, an unset location, and an unwritable path each leave hook decisions and outputs unchanged.
+  journal lines that contain none of them; every line validates against the field allowlist in §2, checked by a
+  test-side list of allowed keys per event rather than by the writer's own sanitizer; a `git_dependency` block
+  records no crate name.
+- J-4 `FORGE_JOURNAL=0`, an unset location, and an unwritable path each leave hook decisions and outputs unchanged,
+  for each of post-edit, pre-edit-manifest, stop and subagent-stop.
 - J-5 Rotation at the size limit (the limit is injectable in tests).
-- J-6 `journal summary` counts, distinct projects, `--since` filtering and sort order, on a fixture journal.
+- J-6 `journal summary` counts, distinct projects, `--since` filtering and sort order, on a fixture journal; the
+  `crate_check` key is `<crate>:<verdict>`; no row has an empty key; a session with no detected domain writes no
+  `domains` line.
 - J-7 `commands/retro.md` exists, its frontmatter follows the Claude Code commands docs, and it names
-  `journal summary`, the thresholds, `scripts/forge-gate.sh` and the `forge-auto:retro` label.
+  `journal summary`, the thresholds, the failure events that count as candidates (and that `domains` rows do not),
+  `scripts/forge-gate.sh` and the `forge-auto:retro` label.
 - J-8 README: a "Self-improvement" section on what the journal records and what it never records, where it lives,
   how to turn it off, and how to run retro.
 
