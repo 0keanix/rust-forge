@@ -23,20 +23,27 @@ real defects, and writes the final report.
    (key API names, versions, section topics), and keep every regression check for a defect a validation fixed as a
    check that the wrong statement is absent. Do not drop a check without saying in the report what replaced it.
 5. Read all `docs/validation/*.md`. Any row not PASS, or any listed risk that a test could cover, gets a fix or a
-   test now.
+   test now. This includes the owner-review gaps at the end of `docs/validation/v-tools.md`.
 6. Check the skill set as a whole: descriptions do not overlap so much that two skills would trigger on the same
    request (a domain skill and the core skill complementing each other is intended); the core skill points to
    domain skills through `forge-tools domains`, not by listing them.
 7. Install check: `cargo install --path tools/forge-tools --root target/forge-install` succeeds, and the installed
    binary answers `--version`.
-8. Run the full suite once: `FORGE_EVAL_MAX_COST=30 scripts/plugin-eval.sh . --ablation none --json
-   target/forge/final-eval.json` (15 cases at 3 runs cost about $13, close to the default ceiling of 15). Record
-   overall score, cases passed, cost. Any case below threshold gets a fix or an explanation in the report. Then run
-   the trigger cases alone (`--tag trigger --ablation none`) and report the positive and negative hit rates.
-9. Write `docs/validation/final.md` in the report format of `docs/prd/validate.md`, plus a section
-   "Manual steps for the owner": add the repo as a marketplace and install the plugin; enable marketplace auto-update;
-   GitHub secrets and the `FORGE_AUTOMERGE` variable from `09-automation.md`; how to stop automerge and how to revert
-   an automerged change; Fable fallback via `models set --strong opus`. Commit.
+8. Do not run `scripts/plugin-eval.sh` or `claude plugin eval` in this stage. The full suite (15 cases, about
+   $13–20 and 35–45 minutes at 3 runs) does not fit the implement time limit and is paid outside `--max-cost`; the
+   owner runs it after acceptance, together with the trigger hit rates, and records the results in
+   `docs/validation/final.md` and README "Evals".
+9. Write `docs/validation/final.md` in the report format of `docs/prd/validate.md`, plus:
+   - a section "Eval suite" that says the suite is run by the owner after acceptance (step 8) and lists the command
+     `FORGE_EVAL_MAX_COST=30 scripts/plugin-eval.sh . --ablation none --json target/forge/final-eval.json` and the
+     trigger-only command `scripts/plugin-eval.sh . --tag trigger --ablation none --runs 5`; no numbers;
+   - a section "Manual steps for the owner": add the repo as a marketplace and install the plugin; enable marketplace
+     auto-update; install `forge-tools` with `cargo install --path tools/forge-tools --locked`; the
+     `ANTHROPIC_API_KEY` secret with a spend limit, the `FORGE_AUTOMERGE` variable and the three labels from
+     `09-automation.md`; re-enabling `drift.yml` (`gh workflow enable drift.yml`) after a first manual run; how to stop
+     automerge and how to revert an automerged change; turning the journal off (`FORGE_JOURNAL=0`); Fable fallback
+     via `models set --strong opus`.
+   Commit.
 
 ## Acceptance criteria
 
@@ -45,7 +52,15 @@ real defects, and writes the final report.
 - FV-3 Every acceptance criterion of the PRDs listed in step 2 has a PASS row with a named test in
   `docs/validation/final.md`.
 - FV-4 The install check in step 7 passes.
-- FV-5 The report gives the suite score, cost and trigger hit rates from step 8; positive trigger hit rate is at
-  least 0.8 and negative false-positive rate at most 0.2, or the report names the descriptions that miss.
+- FV-5 `docs/validation/final.md` has the "Eval suite" and "Manual steps for the owner" sections of step 9, and no
+  `target/plugin-eval/` or `target/forge/final-eval.json` output was created by this run.
 - FV-6 No test was deleted or ignored by this run, except exact-phrase checks replaced under step 4, each named in
   the report with its replacement.
+
+## After acceptance (owner, not this stage)
+
+Run the full suite and the trigger cases with the commands in `final.md`. Target: every case at or above the
+threshold; positive trigger hit rate at least 0.8 and negative false-positive rate at most 0.2 (`trigger-rust-positive-2`
+scored 0 on `main` before this stage, see README "Automation"). A miss is fixed in the description of the skill that
+should fire, never in the case, and only the trigger cases are rerun. Record scores, hit rates and cost in `final.md`
+and README "Evals".
