@@ -235,13 +235,13 @@ What it records, one JSON line per event with `v`, `ts` (UTC), `project` (a rand
 | `edit_check_fail` | post-edit hook | `codes` |
 | `gate_fail` | stop hook | `gate`, `codes`, `lints` |
 | `stop_loop_guard` | stop hook | `gates` |
-| `manifest_block` | pre-edit-manifest hook | `crate`, `reason` |
-| `crate_check` | `forge-tools crate-check` | `crate`, `verdict` |
+| `manifest_block` | pre-edit-manifest hook | `reason`; `crate` except for a git dependency |
+| `crate_check` | `forge-tools crate-check`, inside a cargo project only | `crate`, `verdict` |
 | `fixer_unresolved` | subagent-stop hook (compile-fixer returned `UNRESOLVED`) | `codes` |
-| `domains` | stop hook, once per session | `domains` |
+| `domains` | stop hook, once per session, when a domain is detected | `domains` |
 
 `codes` are only error codes (`E0308`), `lints` only `clippy::<name>`, `crate` only valid crate names. It never
-records messages, file paths, source code or prompts. Journal writes never change a hook's decision or output, and
+records messages, file paths, source code or prompts, nor the name of a git dependency. Journal writes never change a hook's decision or output, and
 a failed write is ignored.
 
 Where it lives: `$CLAUDE_PLUGIN_DATA/journal.jsonl` (the plugin's data directory, kept across plugin updates);
@@ -252,10 +252,10 @@ Turn it off: set `FORGE_JOURNAL=0`. Nothing is written either when neither `CLAU
 `FORGE_JOURNAL_PATH` is set.
 
 Inspect it: `forge-tools journal summary [--since <days>] [--json]` (default 30 days) aggregates counts, distinct
-projects, first and last seen per event and code, lint, gate or crate.
+projects, first and last seen per event and code, lint, gate, domain or crate (`<crate>:<verdict>` for `crate_check`).
 
 Run retro: in a checkout of this repository on `main`, with `forge-tools` on `PATH` and the journal reachable, run
-`/rust-forge:retro`. It picks patterns with count ≥ 3 seen in ≥ 2 projects, writes a reproducing case
+`/rust-forge:retro`. It picks failure patterns (not `domains` rows, not `crate_check` with `OK`) with count ≥ 3 seen in ≥ 2 projects, writes a reproducing case
 `evals/retro-<date>-<slug>/`, edits only `skills/` or `agents/`, runs `scripts/forge-gate.sh main HEAD retro`
 (about $10 per run, see "Automation") and opens the PR. Only event, key, count and project counts from the journal
 appear in that PR.

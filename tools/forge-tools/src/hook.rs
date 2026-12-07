@@ -164,7 +164,9 @@ fn journal_domains(root: &Path, session: &str, journal: &Journal) {
     let Ok(names) = domains::names(root) else {
         return;
     };
-    journal.record(root, "domains", json!({ "domains": names }));
+    if !names.is_empty() {
+        journal.record(root, "domains", json!({ "domains": names }));
+    }
     if !state["journal_domains"].is_object() {
         state["journal_domains"] = json!({});
     }

@@ -169,7 +169,12 @@ fn allowlist(event: &str) -> Option<&'static [Field]> {
 /// Keep only allowlisted fields with valid values; `None` for an unknown event or a missing scalar field.
 fn sanitize(event: &str, fields: &Value) -> Option<Map<String, Value>> {
     let mut out = Map::new();
+    // A git dependency's name is often an internal crate of the observed project: never recorded.
+    let git = event == "manifest_block" && fields["reason"] == "git_dependency";
     for (name, list, valid) in allowlist(event)? {
+        if git && *name == "crate" {
+            continue;
+        }
         if *list {
             let items: BTreeSet<&str> = fields[*name]
                 .as_array()
@@ -303,7 +308,8 @@ struct Row {
     last: String,
 }
 
-/// Keys a line contributes to: codes, lints, gates, crates (and domains).
+/// Keys a line contributes to: codes, lints, gates, domains, crates (`<crate>:<verdict>` for `crate_check`,
+/// `git_dependency` for a `manifest_block` without a crate). Never empty.
 fn keys(line: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for f in ["codes", "lints", "gates", "domains"] {
@@ -313,14 +319,21 @@ fn keys(line: &Value) -> Vec<String> {
             }
         }
     }
-    for f in ["gate", "crate"] {
-        if let Some(s) = line[f].as_str() {
-            out.push(s.to_owned());
+    if let Some(s) = line["gate"].as_str() {
+        out.push(s.to_owned());
+    }
+    match (line["event"].as_str(), line["crate"].as_str()) {
+        (Some("crate_check"), Some(c)) => {
+            out.push(format!(
+                "{c}:{}",
+                line["verdict"].as_str().unwrap_or_default()
+            ));
         }
+        (_, Some(c)) => out.push(c.to_owned()),
+        (Some("manifest_block"), None) => out.push("git_dependency".to_owned()),
+        _ => {}
     }
-    if out.is_empty() {
-        out.push(String::new());
-    }
+    out.retain(|k| !k.is_empty());
     out
 }
 

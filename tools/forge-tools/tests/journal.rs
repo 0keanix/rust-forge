@@ -116,7 +116,7 @@ fn manifest_block_records_crate_and_reason() {
         .map(|l| {
             assert_eq!(l["event"], "manifest_block");
             (
-                l["crate"].as_str().unwrap().to_owned(),
+                l["crate"].as_str().unwrap_or("<none>").to_owned(),
                 l["reason"].as_str().unwrap().to_owned(),
             )
         })
@@ -126,7 +126,7 @@ fn manifest_block_records_crate_and_reason() {
         [
             ("clap".to_owned(), "new_dependency".to_owned()),
             ("anyhow".to_owned(), "version_change".to_owned()),
-            ("foo".to_owned(), "git_dependency".to_owned()),
+            ("<none>".to_owned(), "git_dependency".to_owned()),
         ]
     );
     let id = std::fs::read_to_string(dir.path().join("target/forge/project-id")).unwrap();
@@ -279,21 +279,15 @@ fn stop_records_gate_fail_loop_guard_and_domains_once() {
 
     let got = lines(&j);
     let events: Vec<&str> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
+    // No domain detected: no `domains` line (PRD 10 §2).
     assert_eq!(
         events,
-        [
-            "domains",
-            "gate_fail",
-            "gate_fail",
-            "gate_fail",
-            "stop_loop_guard"
-        ]
+        ["gate_fail", "gate_fail", "gate_fail", "stop_loop_guard"]
     );
-    assert_eq!(got[0]["domains"], json!([]));
-    assert_eq!(got[1]["gate"], "G1-check");
-    assert_eq!(got[1]["codes"], json!(["E0308"]));
-    assert_eq!(got[1]["lints"], json!([]));
-    assert_eq!(got[4]["gates"], json!(["G1-check"]));
+    assert_eq!(got[0]["gate"], "G1-check");
+    assert_eq!(got[0]["codes"], json!(["E0308"]));
+    assert_eq!(got[0]["lints"], json!([]));
+    assert_eq!(got[3]["gates"], json!(["G1-check"]));
     let text = std::fs::read_to_string(&j).unwrap();
     for leak in [dir.path().to_str().unwrap(), "SECRET_LITERAL", "mismatched"] {
         assert!(!text.contains(leak), "journal leaks {leak}");
@@ -504,7 +498,7 @@ fn summary_counts_projects_since_and_order() {
         [
             (s("edit_check_fail"), s("E0308"), 4, 2),
             (s("edit_check_fail"), s("E0499"), 2, 1),
-            (s("crate_check"), s("serde"), 1, 1),
+            (s("crate_check"), s("serde:STALE"), 1, 1),
             (s("gate_fail"), s("E0499"), 1, 1),
             (s("gate_fail"), s("G1-check"), 1, 1),
         ]
@@ -527,7 +521,7 @@ fn summary_counts_projects_since_and_order() {
         &Loc::Path(&j),
     );
     let rows: Vec<Value> = serde_json::from_str(&short).unwrap();
-    assert!(rows.iter().all(|r| r["key"] != "serde"));
+    assert!(rows.iter().all(|r| r["key"] != "serde:STALE"));
 
     let (_, md) = run(&["journal", "summary"], dir.path(), "", &Loc::Path(&j));
     assert!(md.starts_with("| event | key | count | projects | first seen | last seen |\n"));
