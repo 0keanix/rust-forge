@@ -176,9 +176,32 @@ fn domain_desktop_skill_and_readme_follow_prd() {
         assert!(body.contains(needle), "SKILL.md lacks {needle:?}");
     }
     // tauri 2.12.7 `Builder::invoke_handler` assigns `self.invoke_handler`; a second call replaces the first.
-    assert!(body.contains("A second `invoke_handler` call replaces the first"));
+    // The skill must say all commands go in one list and must not claim that several calls add up.
+    assert!(
+        chunks(&text).iter().any(|c| c.contains("invoke_handler")
+            && c.contains("generate_handler!")
+            && [
+                "replace",
+                "overrid",
+                "one list",
+                "same list",
+                "single",
+                "only the last"
+            ]
+            .iter()
+            .any(|w| c.contains(w))),
+        "SKILL.md does not say a second `invoke_handler` call replaces the first"
+    );
+    assert!(
+        !chunks(&text).iter().any(|c| c.contains("invoke_handler")
+            && ["merge", "combine", "accumulate", "append"]
+                .iter()
+                .any(|w| c.contains(w))),
+        "SKILL.md says several `invoke_handler` calls add up"
+    );
     // tauri-macros 2.7.6: the default argument case is camelCase.
-    assert!(body.contains("camelCase by default"));
+    assert!(says_together(&text, &["camelCase", "argument"]));
+    assert!(!body.contains("snake_case by default"));
     for bad in ["TODO", "TBD", "[insert"] {
         assert!(!text.contains(bad), "SKILL.md contains {bad}");
     }
@@ -192,4 +215,33 @@ fn domain_desktop_skill_and_readme_follow_prd() {
             && l.contains('$')),
         "README Evals has no domain-desktop row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }

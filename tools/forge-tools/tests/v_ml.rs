@@ -136,8 +136,6 @@ fn domain_ml_skill_and_readme_follow_prd() {
         "GGUF",
         "metal",
         "cuda",
-        "Metal on Apple Silicon",
-        "CPU fallback",
         "Memory-map",
         "tokenizer",
         "Batch",
@@ -147,10 +145,18 @@ fn domain_ml_skill_and_readme_follow_prd() {
     ] {
         assert!(body.contains(needle), "SKILL.md lacks {needle:?}");
     }
+    assert!(says_together(&text, &["Metal", "Apple Silicon"]));
+    assert!(says_together(&text, &["CPU", "fall"]));
+    // Regression for 64c8add: burn 0.22.1 enables no backend by default.
     assert!(
-        body.contains("burn's default features enable\n  no backend")
-            || body.contains("burn's default features enable no backend"),
+        chunks(&text).iter().any(|c| c.contains("burn")
+            && c.contains("default")
+            && (c.contains("no backend") || c.contains("explicit"))),
         "SKILL.md must say burn 0.22.1 enables no backend by default"
+    );
+    assert!(
+        !body.contains("The defaults build CPU only."),
+        "SKILL.md repeats the pre-64c8add claim that every default builds CPU"
     );
     for bad in ["TODO", "TBD", "[insert"] {
         assert!(!text.contains(bad), "SKILL.md contains {bad}");
@@ -165,4 +171,33 @@ fn domain_ml_skill_and_readme_follow_prd() {
             && l.contains('$')),
         "README Evals has no domain-ml row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }

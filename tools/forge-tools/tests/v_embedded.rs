@@ -190,7 +190,8 @@ fn domain_embedded_skill_and_readme_follow_prd() {
         "#![cfg_attr(not(test), no_std)]",
         "host",
         // embassy-executor 0.10.0 Cargo.toml features; 0.9.1 still had `arch-cortex-m`.
-        "`platform-cortex-m` and `executor-thread`",
+        "platform-cortex-m",
+        "executor-thread",
         // embassy-executor-macros 0.8.0 task.rs: a task fn returns Result<SpawnToken<_>, SpawnError>;
         // Spawner::spawn takes the token and returns () in 0.10.0 spawner.rs.
         "spawner.spawn(t(p).unwrap())",
@@ -204,7 +205,7 @@ fn domain_embedded_skill_and_readme_follow_prd() {
         "Input::new(pin, Pull::Up)",
         "wait_for_falling_edge().await",
         "-Tlink-rp.x",
-        "`rp2040` feature",
+        "rp2040",
         "`print-defmt`",
         "use defmt_rtt as _;",
         "DEFMT_LOG",
@@ -215,6 +216,18 @@ fn domain_embedded_skill_and_readme_follow_prd() {
     }
     // The pre-0.10 spawn form returns Result from Spawner::spawn; the skill must not recommend it.
     assert!(!body.contains("spawner.spawn(t(p)).unwrap()"));
+    // The 0.10 feature names must sit together; the 0.9 name may appear only as the older one.
+    assert!(says_together(
+        &text,
+        &["platform-cortex-m", "executor-thread"]
+    ));
+    assert!(says_together(&text, &["rp2040", "feature"]));
+    for c in chunks(&text).iter().filter(|c| c.contains("arch-cortex-m")) {
+        assert!(
+            c.contains("older") || c.contains("0.9"),
+            "SKILL.md recommends the pre-0.10 `arch-cortex-m` feature: {c}"
+        );
+    }
     for bad in ["TODO", "TBD", "[insert"] {
         assert!(!text.contains(bad), "SKILL.md contains {bad}");
     }
@@ -230,4 +243,33 @@ fn domain_embedded_skill_and_readme_follow_prd() {
                 && l.contains('$')),
         "README Evals has no domain-embedded row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }

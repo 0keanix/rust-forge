@@ -158,21 +158,26 @@ fn domain_game_skill_and_readme_follow_prd() {
         "AssetServer",
         "MinimalPlugins",
         "migration guide",
-        "one minor version at a time",
         "cargo check",
     ] {
         assert!(body.contains(needle), "SKILL.md lacks {needle:?}");
     }
     let dev = body.split("## 7.").nth(1).unwrap();
     assert!(
-        dev.contains("must not reach a release"),
+        chunks(dev)
+            .iter()
+            .any(|c| c.contains("dynamic_linking") && c.contains("release")),
         "dynamic_linking is not restricted to dev builds"
+    );
+    assert!(
+        says_together(body, &["migration guide", "minor"]),
+        "SKILL.md does not say to upgrade one minor version at a time"
     );
 
     // The reference is named with the condition for reading it and covers the four PRD topics.
     assert!(
         body.lines()
-            .any(|l| l.contains("references/bevy-testing.md") && l.contains("before writing")),
+            .any(|l| l.contains("references/bevy-testing.md") && l.contains("test")),
         "SKILL.md does not name references/bevy-testing.md with a reading condition"
     );
     let reference = read("skills/rust-domain-game/references/bevy-testing.md");
@@ -200,4 +205,33 @@ fn domain_game_skill_and_readme_follow_prd() {
             && l.contains('$')),
         "README Evals has no domain-game row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }

@@ -136,7 +136,6 @@ fn domain_ffi_mobile_skill_and_readme_follow_prd() {
         "cargo-ndk",
         "XCFramework",
         "core crate",
-        "own unit tests",
         "Errors across the boundary",
         "Ownership across the boundary",
         "On the host",
@@ -144,6 +143,7 @@ fn domain_ffi_mobile_skill_and_readme_follow_prd() {
     ] {
         assert!(body.contains(needle), "SKILL.md lacks {needle:?}");
     }
+    assert!(says_together(&text, &["core crate", "unit test"]));
     assert!(
         !body.contains("--library <"),
         "SKILL.md recommends `--library`, deprecated in uniffi 0.32"
@@ -163,4 +163,33 @@ fn domain_ffi_mobile_skill_and_readme_follow_prd() {
                 && l.contains('$')),
         "README Evals has no domain-ffi-mobile row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }

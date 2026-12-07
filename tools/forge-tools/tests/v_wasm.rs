@@ -172,8 +172,18 @@ fn domain_wasm_skill_and_readme_follow_prd() {
     // yew 0.23.0 src/functional/mod.rs: `component` is the macro's name, `function_component` the older alias.
     assert!(body.contains("`#[component]`"), "yew 0.23 macro name");
     assert!(!body.contains("(`#[function_component]`) with hooks are the current style"));
+    for c in chunks(&text)
+        .iter()
+        .filter(|c| c.contains("function_component"))
+    {
+        assert!(
+            c.contains("older") || c.contains("alias"),
+            "SKILL.md presents `#[function_component]` as current: {c}"
+        );
+    }
     // getrandom 0.4.3 src/backends.rs: the `wasm_js` feature alone selects the backend; no cfg flag.
-    assert!(body.contains("`wasm_js` crate feature alone"));
+    assert!(says_together(&text, &["getrandom", "wasm_js", "feature"]));
+    assert!(!body.contains("getrandom_backend"));
     assert!(!body.contains("plus the backend selection"));
     for bad in ["TODO", "TBD", "[insert"] {
         assert!(!text.contains(bad), "SKILL.md contains {bad}");
@@ -188,4 +198,33 @@ fn domain_wasm_skill_and_readme_follow_prd() {
             && l.contains('$')),
         "README Evals has no domain-wasm row with score and cost"
     );
+}
+
+/// Bullets and paragraphs of `text`, each with its whitespace collapsed, so checks survive rewrapping.
+fn chunks(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if (t.is_empty() || t.starts_with("- ") || t.starts_with('#')) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !t.is_empty() {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(t);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// True when one bullet or paragraph of `text` names every term in `all`.
+fn says_together(text: &str, all: &[&str]) -> bool {
+    chunks(text)
+        .iter()
+        .any(|c| all.iter().all(|t| c.contains(t)))
 }
